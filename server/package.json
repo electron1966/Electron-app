@@ -1,0 +1,32 @@
+{
+  "name": "tradesignal-ai-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TradeSignal AI – crypto & forex paper-trading API with an AI signal engine",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "db:init": "node scripts/db-init.js",
+    "db:seed": "node scripts/db-init.js --seed-only",
+    "db:reset": "node scripts/db-init.js --reset",
+    "seed:generate": "node scripts/generate-seed.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "mysql2": "^3.11.5",
+    "ws": "^8.18.0",
+    "zod": "^3.24.1"
+  }
+}

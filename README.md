@@ -1,0 +1,238 @@
+# TradeSignal AI – Crypto & Forex Paper-Trading Platform
+
+A full-stack trading terminal for **crypto** (`BTC/USD`, `ETH/USD`, `SOL/USD`) and **forex** (`EUR/USD`, `GBP/USD`, `USD/JPY`) with a built-in **AI trading-signal engine**. You trade with a **simulated (paper) balance**. Market data comes from public APIs when they are configured and reachable, and from a built-in market simulator when they are not.
+
+> **Disclaimer.** TradeSignal AI is for education and analysis only. Its AI signals, indicators and simulated trade executions are **not financial advice** and are not a recommendation to buy or sell anything. The sample market data is generated, not real history. Trading real crypto and forex carries a high risk of loss.
+
+| Layer | Stack |
+|---|---|
+| Client | React (Vite), Tailwind CSS, `lightweight-charts`, Lucide icons, Axios + WebSocket |
+| API | Node.js 20+, Express, `mysql2/promise`, JWT (access token + rotating HTTP-only refresh cookie), `bcryptjs`, `zod`, `helmet`, `express-rate-limit`, `ws` |
+| Database | MySQL **8.0.19+** (InnoDB, foreign keys, CHECK constraints) |
+
+---
+
+## Build status
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Project setup, `.env.example`, MySQL schema + seed, DB runner, DB pool + health check | ✅ done |
+| 2 | Auth routes, market-data service (simulator + live fetchers), AI signal engine + routes | ⏳ next |
+| 3 | Order execution engine (transactional), portfolio and history endpoints | ⏳ |
+| 4 | React trading terminal, live chart, signal panel, order ticket, portfolio views | ⏳ |
+| 5 | End-to-end wiring check, final run guide | ⏳ |
+
+---
+
+## Project layout
+
+```
+tradesignal-ai/
+├── README.md
+└── server/
+    ├── .env.example            # every setting, documented
+    ├── package.json
+    ├── db/
+    │   ├── schema.sql          # tables, keys, indexes, CHECK constraints (idempotent)
+    │   └── seed.sql            # GENERATED: assets, demo user/wallet/watchlist, 7,590 sample candles
+    ├── scripts/
+    │   ├── db-init.js          # safe runner: create DB → schema → seed (and guarded --reset)
+    │   └── generate-seed.js    # regenerates seed.sql deterministically
+    └── src/
+        ├── index.js            # HTTP server, startup DB check, graceful shutdown
+        ├── app.js              # Express app: security middleware, routes, error handling
+        ├── config/env.js       # zod-validated environment (fails fast with a clear list)
+        ├── db/pool.js          # mysql2 pool, query helpers, withTransaction()
+        ├── db/connectionOptions.js
+        ├── middleware/         # helmet/CORS/rate limits/request id, JSON error handler
+        ├── routes/health.js    # GET /api/health, GET /api/health/live
+        └── utils/errors.js     # AppError + helpers → { error, message, details }
+```
+The client (`client/`) is added in Phase 4.
+
+---
+
+## Prerequisites
+
+- **Node.js 20+** and npm
+- **MySQL 8.0.19 or later** (MariaDB is not supported: the schema uses MySQL 8 CHECK constraints, generated columns and `INSERT … AS alias` syntax)
+
+## 1. Create the MySQL database and user
+
+As a MySQL admin (for example `mysql -u root -p`):
+
+```sql
+CREATE DATABASE tradesignal CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'tradesignal'@'localhost' IDENTIFIED BY 'choose-a-strong-password';
+GRANT ALL PRIVILEGES ON tradesignal.* TO 'tradesignal'@'localhost';
+```
+
+The runner creates the database itself if the user is allowed to, so the `CREATE DATABASE` line is optional when the user has that privilege.
+
+Or with Docker:
+
+```bash
+docker run -d --name tradesignal-mysql -p 3306:3306 \
+  -e MYSQL_ROOT_PASSWORD=rootpass -e MYSQL_DATABASE=tradesignal \
+  -e MYSQL_USER=tradesignal -e MYSQL_PASSWORD=choose-a-strong-password \
+  mysql:8.4
+```
+
+## 2. Configure the server
+
+```bash
+cd tradesignal-ai/server
+cp .env.example .env
+npm install
+```
+
+Edit `.env`. At minimum, set:
+
+| Variable | What to put |
+|---|---|
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | your MySQL connection |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | two **different** random strings, 32+ chars: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
+| `DB_ALLOW_PUBLIC_KEY_RETRIEVAL` / `DB_SSL` | see "MySQL 8 authentication" below |
+
+All other variables have working defaults. See [Environment variables](#environment-variables).
+
+### MySQL 8 authentication
+
+MySQL 8 users use `caching_sha2_password` by default. Over a plain (non-TLS) connection the driver then needs the server's RSA key, and refuses with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` unless you choose one of these:
+
+- **Local/dev MySQL** (localhost or a Docker network): `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true` (this is the default in `.env.example`).
+- **Remote or production MySQL**: `DB_SSL=true`, plus `DB_SSL_CA=/path/to/ca.pem` if the server uses a private CA. Key retrieval without TLS is refused when `NODE_ENV=production`.
+
+## 3. Initialise the database
+
+```bash
+npm run db:init
+```
+
+This creates the database if needed, applies `db/schema.sql`, then `db/seed.sql`:
+
+```
+→ MySQL tradesignal@127.0.0.1:3306, database "tradesignal"
+✔ applied schema.sql
+✔ applied seed.sql
+Database ready: 6 assets, 7590 candles, 1 users, 1 wallets.
+Demo login: demo@tradesignal.local / Demo@12345
+```
+
+| Command | Effect |
+|---|---|
+| `npm run db:init` | create DB if missing, schema, seed. **Safe to re-run**: nothing is overwritten |
+| `npm run db:init -- --schema-only` | schema only |
+| `npm run db:seed` | seed only (tables must exist) |
+| `npm run db:reset` | **drops this app's 11 tables** (only those, never the whole database), then schema + seed. Asks you to type the database name; `-- --yes` skips the prompt. Refused when `NODE_ENV=production` unless `ALLOW_DB_RESET=true` |
+| `npm run seed:generate` | rebuild `db/seed.sql` from `scripts/generate-seed.js` |
+
+You can also apply the files by hand: `mysql -u tradesignal -p tradesignal < db/schema.sql`, then the same for `db/seed.sql`.
+
+## 4. Run the API
+
+```bash
+npm run dev      # auto-restarts on file changes
+# or
+npm start
+```
+
+Check it:
+
+```bash
+curl http://localhost:4100/api/health
+```
+
+```json
+{
+  "status": "ok",
+  "checks": {
+    "database": { "ok": true, "latencyMs": 1.4, "version": "8.0.46", "name": "tradesignal" },
+    "schema":   { "ok": true, "missing": [] },
+    "seed":     { "ok": true, "assets": 6, "candles": 7590, "users": 1 }
+  }
+}
+```
+
+`/api/health` returns **503** with `"status": "degraded"` when MySQL is unreachable or tables are missing. `/api/health/live` only says the process is up (for container liveness probes).
+
+---
+
+## Database design
+
+```
+users ─┬─< refresh_tokens
+       ├─< wallets ─< wallet_transactions      (append-only ledger)
+       ├─< watchlist_items >─ assets
+       ├─< orders ──< trades
+       │     ├──> ai_signals  (signal that prefilled the ticket, optional)
+       │     └──> positions
+       └─< positions >─ assets
+assets ─┬─< market_candles     (PK: asset_id, timeframe, open_time)
+        └─< ai_signals
+```
+
+| Table | Purpose and key rules |
+|---|---|
+| `users` | email (unique), bcrypt hash, role, status |
+| `refresh_tokens` | SHA-256 **hashes** of refresh tokens, with expiry, revocation and a rotation chain |
+| `assets` | `asset_type` `CRYPTO`/`FOREX`, base/quote currency, `price_precision`, `pip_size`, `tick_size`, `qty_step`, min/max size, `contract_size` (100,000 for FX lots), `max_leverage` (crypto 1× spot, FX 30×), typical spread, simulator volatility, and provider symbols (Binance, CoinGecko, FX) |
+| `market_candles` | OHLCV per asset per timeframe (`1m`, `5m`, `1h`, `1D`), UTC. A CHECK keeps `low ≤ open, close ≤ high`. `source` records where each bar came from |
+| `wallets` | one per user per currency. `balance` and `reserved` (cash locked by LIMIT orders and margin). CHECK: `0 ≤ reserved ≤ balance` |
+| `wallet_transactions` | every balance change, with `balance_after` and a reference to the order, trade or position that caused it |
+| `orders` | `MARKET`/`LIMIT`, `BUY`/`SELL`, optional SL/TP, leverage, status lifecycle, idempotency key `(user_id, client_order_id)`. CHECK: a LIMIT order needs a price, a MARKET order has none |
+| `trades` | the fills: price, quantity, notional, fee, realized P&L |
+| `positions` | net position (`LONG`/`SHORT`) per user per asset: average entry, margin used, SL/TP, realized P&L. **At most one OPEN position per user and asset** (enforced by a unique index on a generated column). Closed rows are kept as history |
+| `ai_signals` | direction `BUY`/`SELL`/`HOLD`, confidence 0–100 (CHECK), entry zone, SL, TP1/TP2, risk:reward, raw score, indicator readings (JSON), rationale, engine/model, status, expiry |
+
+All money, price and quantity columns are `DECIMAL`, and mysql2 returns them as strings so no precision is lost. Every connection runs in UTC.
+
+### Seed data
+
+- **6 assets** with realistic precision (BTC 2 dp, EUR/USD 5 dp, USD/JPY 3 dp), pip sizes and spreads.
+- **Demo user** `demo@tradesignal.local` / `Demo@12345`, a **$100,000** USD paper wallet (with its ledger entry) and a 4-asset watchlist.
+- **7,590 sample candles**: 300 bars each of `1m`, `5m` and `1h`, and 365 bars of `1D`, for every asset. They come from a seeded random walk with each asset's volatility, alternating trend regimes, volatility clustering and volume that rises on big moves, so the RSI, MACD and EMA indicators have real patterns to react to. **This is sample data, not real market history.** Timestamps are worked out from `NOW()` when you seed, so the newest bar is always the current one.
+
+Re-seeding never resets balances or overwrites candles that already exist.
+
+---
+
+## Environment variables
+
+All live in `server/.env` and are validated at startup. A bad value stops the server with a list of what is wrong.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `NODE_ENV` | `development` | `production` turns on stricter checks (real secrets, `COOKIE_SECURE`, TLS to the DB) |
+| `PORT` | `4100` | API port |
+| `CLIENT_ORIGIN` | `http://localhost:5173` | CORS allow-list, comma-separated |
+| `DB_HOST` `DB_PORT` `DB_USER` `DB_PASSWORD` `DB_NAME` | `127.0.0.1` `3306` – – `tradesignal` | MySQL connection |
+| `DB_CONNECTION_LIMIT` | `10` | pool size |
+| `DB_SSL` / `DB_SSL_CA` | `false` / – | TLS to MySQL |
+| `DB_ALLOW_PUBLIC_KEY_RETRIEVAL` | `false` (`true` in the example) | local MySQL 8 only, see above |
+| `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | – | **required**, 32+ chars, must differ |
+| `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL_DAYS` | `15m` / `7` | token lifetimes |
+| `COOKIE_SECURE` | `false` | must be `true` in production (HTTPS) |
+| `BCRYPT_ROUNDS` | `12` | password-hash cost, 10–15 |
+| `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX` | `60000` / `300` | general API limit per IP |
+| `AUTH_RATE_LIMIT_MAX` | `20` | login/register attempts per 15 minutes per IP |
+| `STARTING_BALANCE_USD` | `100000` | paper balance for new sign-ups |
+| `TRADING_FEE_BPS` | `10` | simulated fee per fill (0.10%) |
+| `MARKET_DATA_MODE` | `auto` | `auto` (live where possible, simulator otherwise), `simulator`, `live` |
+| `MARKET_TICK_MS` | `1000` | WebSocket price push interval |
+| `BINANCE_BASE_URL` | `https://api.binance.com` | public crypto data, no key needed |
+| `COINGECKO_API_KEY` | – | optional crypto fallback |
+| `TWELVEDATA_API_KEY` / `ALPHAVANTAGE_API_KEY` / `EXCHANGERATE_API_KEY` | – | set one for live FX, otherwise FX is simulated |
+| `AI_SIGNAL_ENGINE` | `hybrid` | `rules` (indicator scoring only) or `hybrid` (rules + LLM rationale; falls back to rules with no key) |
+| `ANTHROPIC_API_KEY` / `LLM_MODEL` | – / `claude-opus-5-5` | optional LLM for signal rationale |
+| `SIGNAL_TTL_MINUTES` | `240` | how long a signal stays `ACTIVE` |
+
+## API conventions
+
+- Every error response has the same shape, with the right HTTP status:
+  ```json
+  { "error": "VALIDATION_ERROR", "message": "Request validation failed", "details": [ { "path": "quantity", "message": "Must be > 0" } ] }
+  ```
+- Every SQL statement uses placeholders. Multi-step writes (orders, fills, wallet and position updates) run inside `withTransaction()` (`BEGIN` / `COMMIT` / `ROLLBACK`) with row locks.
+- Every response carries an `X-Request-Id` header for tracing a request through the logs.
+- Security: `helmet` headers, CORS limited to `CLIENT_ORIGIN`, rate limits (stricter on auth), a 100 kB JSON body limit, and refresh tokens stored hashed.

@@ -1,0 +1,55 @@
+import { randomUUID } from 'node:crypto';
+import helmet from 'helmet';
+import cors from 'cors';
+import rateLimit from 'express-rate-limit';
+import { config } from '../config/env.js';
+
+/** Security headers. The API serves JSON only, so a strict CSP is fine. */
+export const securityHeaders = helmet({
+  contentSecurityPolicy: {
+    useDefaults: true,
+    directives: { 'default-src': ["'none'"], 'frame-ancestors': ["'none'"] },
+  },
+  crossOriginResourcePolicy: { policy: 'same-site' },
+});
+
+/** CORS restricted to the configured client origin(s); cookies allowed. */
+export const corsMiddleware = cors({
+  origin(origin, cb) {
+    // Non-browser clients (curl, server-to-server) send no Origin header.
+    if (!origin || config.clientOrigins.includes(origin)) return cb(null, true);
+    return cb(null, false);
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+  maxAge: 600,
+});
+
+const rateLimitBody = (message) => ({ error: 'RATE_LIMITED', message });
+
+/** General API limiter (per IP). */
+export const apiLimiter = rateLimit({
+  windowMs: config.rateLimit.windowMs,
+  limit: config.rateLimit.max,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: rateLimitBody('Too many requests, please slow down'),
+});
+
+/** Stricter limiter for login / register / refresh (brute-force protection). */
+export const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: config.rateLimit.authMax,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: rateLimitBody('Too many authentication attempts, try again later'),
+});
+
+/** Attach a request id (honours an incoming X-Request-Id) for log correlation. */
+export function requestId(req, res, next) {
+  const incoming = req.get('X-Request-Id');
+  req.id = incoming && /^[\w-]{8,64}$/.test(incoming) ? incoming : randomUUID();
+  res.set('X-Request-Id', req.id);
+  next();
+}
