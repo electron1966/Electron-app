@@ -17,8 +17,8 @@ A full-stack trading terminal for **crypto** (`BTC/USD`, `ETH/USD`, `SOL/USD`) a
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Project setup, `.env.example`, MySQL schema + seed, DB runner, DB pool + health check | ✅ done |
-| 2 | Auth routes, market-data service (simulator + live fetchers), AI signal engine + routes | ⏳ next |
-| 3 | Order execution engine (transactional), portfolio and history endpoints | ⏳ |
+| 2 | Auth routes, market-data service (simulator + live fetchers), WebSocket feed, AI signal engine + routes | ✅ done |
+| 3 | Order execution engine (transactional), portfolio and history endpoints | ⏳ next |
 | 4 | React trading terminal, live chart, signal panel, order ticket, portfolio views | ⏳ |
 | 5 | End-to-end wiring check, final run guide | ⏳ |
 
@@ -38,15 +38,20 @@ tradesignal-ai/
     ├── scripts/
     │   ├── db-init.js          # safe runner: create DB → schema → seed (and guarded --reset)
     │   └── generate-seed.js    # regenerates seed.sql deterministically
+    ├── test/signals.test.js    # indicators, scoring, LLM guardrails, candle aggregation
     └── src/
-        ├── index.js            # HTTP server, startup DB check, graceful shutdown
+        ├── index.js            # HTTP + WebSocket server, market start-up, graceful shutdown
         ├── app.js              # Express app: security middleware, routes, error handling
         ├── config/env.js       # zod-validated environment (fails fast with a clear list)
-        ├── db/pool.js          # mysql2 pool, query helpers, withTransaction()
-        ├── db/connectionOptions.js
-        ├── middleware/         # helmet/CORS/rate limits/request id, JSON error handler
-        ├── routes/health.js    # GET /api/health, GET /api/health/live
-        └── utils/errors.js     # AppError + helpers → { error, message, details }
+        ├── db/                 # mysql2 pool, query helpers, withTransaction(), connection options
+        ├── middleware/         # auth (JWT), validate (zod), security, JSON error handler
+        ├── routes/             # health, auth, market, signals
+        ├── services/
+        │   ├── authService.js  # bcrypt, JWT access tokens, rotating refresh tokens
+        │   ├── market/         # marketService, candleBook, simulator, providers/ (Binance, CoinGecko, FX)
+        │   └── signals/        # indicators, scoring (rules), llmReview, merge (guardrails), signalService
+        ├── ws/marketSocket.js  # /ws live quotes + candle subscriptions
+        └── utils/              # errors, number helpers
 ```
 The client (`client/`) is added in Phase 4.
 
@@ -218,14 +223,134 @@ All live in `server/.env` and are validated at startup. A bad value stops the se
 | `AUTH_RATE_LIMIT_MAX` | `20` | login/register attempts per 15 minutes per IP |
 | `STARTING_BALANCE_USD` | `100000` | paper balance for new sign-ups |
 | `TRADING_FEE_BPS` | `10` | simulated fee per fill (0.10%) |
-| `MARKET_DATA_MODE` | `auto` | `auto` (live where possible, simulator otherwise), `simulator`, `live` |
+| `MARKET_DATA_MODE` | `auto` | `auto` (live where possible, simulator otherwise), `simulator`, `live`. See [Market data](#market-data) |
 | `MARKET_TICK_MS` | `1000` | WebSocket price push interval |
 | `BINANCE_BASE_URL` | `https://api.binance.com` | public crypto data, no key needed |
 | `COINGECKO_API_KEY` | – | optional crypto fallback |
 | `TWELVEDATA_API_KEY` / `ALPHAVANTAGE_API_KEY` / `EXCHANGERATE_API_KEY` | – | set one for live FX, otherwise FX is simulated |
-| `AI_SIGNAL_ENGINE` | `hybrid` | `rules` (indicator scoring only) or `hybrid` (rules + LLM rationale; falls back to rules with no key) |
-| `ANTHROPIC_API_KEY` / `LLM_MODEL` | – / `claude-opus-5-5` | optional LLM for signal rationale |
-| `SIGNAL_TTL_MINUTES` | `240` | how long a signal stays `ACTIVE` |
+| `AI_SIGNAL_ENGINE` | `hybrid` | `rules` (indicator scoring only) or `hybrid` (rules + LLM review; falls back to rules with no key) |
+| `ANTHROPIC_API_KEY` / `LLM_MODEL` | – / `claude-opus-5-5` | optional LLM review of each signal |
+| `LLM_EFFORT` | `low` | reasoning effort for the review: `low` … `max` (higher = slower, more tokens) |
+| `LLM_TIMEOUT_MS` | `45000` | after this the rules result is used |
+| `SIGNAL_TTL_MINUTES` | `10080` | upper cap on signal lifetime (each timeframe lives 30 bars: 1m = 30 min … 1D = 30 days) |
+
+## Running the tests
+
+```bash
+npm test
+```
+
+15 unit tests cover the indicators (including Wilder's RSI worked example), the scoring rules (uptrend → BUY, downtrend → SELL, choppy → HOLD), the LLM guardrails, the simulator's gap bridge and candle aggregation. They need no database or network.
+
+---
+
+## API reference (Phase 2)
+
+All endpoints are under `/api`. 🔒 = needs `Authorization: Bearer <accessToken>`.
+
+### Auth
+
+| Method & path | Body | Result |
+|---|---|---|
+| `POST /auth/register` | `{ email, password, displayName }` | `201 { user, accessToken }` + refresh cookie. Creates a USD wallet funded with `STARTING_BALANCE_USD` and a starter watchlist. Password: 8–128 chars with a letter and a digit |
+| `POST /auth/login` | `{ email, password }` | `200 { user, accessToken }` + refresh cookie |
+| `POST /auth/refresh` | – (uses the cookie) | `200 { user, accessToken }` + a **new** refresh cookie |
+| `POST /auth/logout` | – | `204`, refresh token revoked, cookie cleared |
+| 🔒 `GET /auth/me` | – | `{ user, wallets: [{ currency, balance, reserved, available }] }` |
+
+- **Access token**: JWT (HS256), 15 minutes by default. The client keeps it in memory and sends it as a Bearer header.
+- **Refresh token**: random, opaque, in an `HttpOnly`, `SameSite=Strict` cookie scoped to `/api/auth`. The database stores only its HMAC hash. Each refresh **rotates** it. If an already-rotated token is presented again, that looks like theft: **every session of that user is revoked** (`401 REFRESH_TOKEN_REUSED`).
+- Login answers in the same time whether or not the email exists, so it can't be used to find accounts. Auth routes have their own stricter rate limit.
+
+### Market data
+
+| Method & path | Result |
+|---|---|
+| `GET /market/assets?type=CRYPTO\|FOREX` | pairs with trading rules (precision, pip, lot size, leverage) and the live `quote` |
+| `GET /market/assets/:symbol` | one pair. URL symbols use a dash: `BTC-USD`, `EUR-USD` |
+| `GET /market/quotes` | every quote: `bid`, `ask`, `price` (mid), `spread`, `spreadPips`, `change24h`, `changePct24h`, `high24h`, `low24h`, `volume24h`, `source`, `ts` |
+| `GET /market/candles/:symbol?timeframe=1m\|5m\|1h\|1D&limit=300&before=<unix s>` | OHLCV oldest → newest, `time` in unix seconds (ready for `lightweight-charts`). The live current bar is included. Use `before` to page back |
+| `GET /market/status` | mode, provider health, source per asset |
+| 🔒 `GET /market/watchlist` | the user's watchlist with quotes |
+| 🔒 `PUT /market/watchlist/:symbol` / `DELETE …` | add / remove (`204`, idempotent) |
+
+### WebSocket `ws://<host>/ws`
+
+Public market data, no auth. Connections from origins not in `CLIENT_ORIGIN` are refused.
+
+```jsonc
+// server → client
+{ "type": "snapshot", "quotes": [ … ] }                       // on connect
+{ "type": "quotes",   "quotes": [ … ] }                       // every MARKET_TICK_MS
+{ "type": "candle",   "symbol": "BTC-USD", "timeframe": "1m", "candle": { "time", "open", "high", "low", "close", "volume" } }
+// client → server
+{ "type": "subscribe",   "symbol": "BTC-USD", "timeframe": "1m" }   // max 20 per connection
+{ "type": "unsubscribe", "symbol": "BTC-USD", "timeframe": "1m" }
+{ "type": "ping" }                                                  // → { "type": "pong" }
+```
+
+### AI signals (🔒 all)
+
+| Method & path | Result |
+|---|---|
+| `POST /signals/generate` `{ symbol, timeframe, force? }` | `201 { signal, reused: false, meta: { llm }, disclaimer }`. If a signal for the same pair and timeframe was made very recently (30 s for 1m up to 1 h for 1D), returns it with `200, reused: true` instead, unless `force: true`. Limited to 30 per user per 10 minutes |
+| `GET /signals?symbol=&timeframe=&direction=&status=&mine=true&limit=20&cursor=` | `{ items, nextCursor }`, newest first |
+| `GET /signals/:id` | one signal |
+
+A signal looks like this:
+
+```jsonc
+{
+  "id": 12, "symbol": "ETH/USD", "timeframe": "1h",
+  "direction": "BUY", "confidence": 80,             // BUY | SELL | HOLD, 0–100
+  "priceAtSignal": 1463.96,
+  "entryLow": 1453.1, "entryHigh": 1467.58,
+  "stopLoss": 1427.74, "takeProfit1": 1518.29, "takeProfit2": 1554.5, "riskReward": 2.5,
+  "score": 0.41,                                     // raw weighted score, −1 … +1
+  "indicators": { "rsi14": 61.2, "macd": { … }, "ema": { "ema20", "ema50", "ema200", "crossover" },
+                  "atr14": …, "bollinger": { … }, "volumeZ": 1.3, "volatility": { "regime": "NORMAL" },
+                  "components": { "trend": 0.8, "macd": 0.4, … } },
+  "rationale": "Bullish setup on ETH/USD (score 0.41): EMA20 is above EMA50 …",
+  "engine": "RULES",                                 // or HYBRID when the LLM reviewed it
+  "status": "ACTIVE",                                // → EXPIRED | HIT_TP | HIT_SL
+  "expiresAt": "…", "createdAt": "…"
+}
+```
+
+HOLD signals have no entry, stop or targets. Here, `confidence` means how sure the engine is that there is **no** clear edge.
+
+---
+
+## Market data
+
+`MARKET_DATA_MODE` picks the source for each asset class:
+
+| Class | Tried in order | Notes |
+|---|---|---|
+| Crypto | Binance public API → CoinGecko → simulator | Binance needs no key, but it blocks some regions (it returns HTTP 451 from US IPs; set `BINANCE_BASE_URL` to a mirror you're allowed to use). CoinGecko works without a key at a 30 s poll |
+| Forex | TwelveData → Alpha Vantage → ExchangeRate-API → simulator | Used only if its key is set. Polls are spaced to fit each free tier (30 s, 20 min, 1 h). These providers give a mid price; the pair's typical spread is applied to get bid/ask |
+
+- **`auto`** (default): uses live data where it can. If a provider fails 5 times in a row, that asset class switches to the simulator, which carries on from the last real price. It is retried every 5 minutes and switches back when it recovers.
+- **`simulator`**: never touches the network.
+- **`live`**: no simulator. An asset with no working provider shows as `UNAVAILABLE` and gets no quotes.
+- Every quote and candle carries its `source` (`BINANCE`, `COINGECKO`, `TWELVEDATA`, …, `SIMULATOR`), so simulated data is always labelled.
+- Ticks are aggregated into 1m, 5m, 1h and 1D candles in memory and saved to MySQL every 2 s. On start-up, the gap since the last stored candle is filled from Binance klines when available, otherwise with a simulated path that ends at the current price. Binance's own OHLCV (with real volume) overwrites the last few bars every minute.
+- **Sample history and live prices**: the seed's sample candles sit at illustrative price levels. The first time a live provider is used for an asset whose history is still all synthetic, that history is rescaled once to end at the live price, so charts and 24 h change make sense. History that contains any real provider data is never changed.
+
+## AI signal engine
+
+1. **Indicators** from the last 300 candles (at least 60 needed): EMA 20/50/200 and crossovers, RSI 14 (Wilder), MACD 12/26/9, ATR 14, Bollinger 20/2, 10-bar rate of change, volume z-score and a volatility regime (current vs. typical realised volatility).
+2. **Rule-weighted score** in −1 … +1. Weights: trend 0.30, MACD 0.25, RSI 0.20, momentum and volume 0.15, Bollinger position 0.10. A score of +0.18 or more gives BUY, −0.18 or less gives SELL, anything between is HOLD. Confidence grows with the size of the score and how many components agree, and is cut in high volatility. It is always between 5 and 95; the engine never claims certainty.
+3. **Levels from ATR and recent swings**: an entry zone around the price; a stop beyond the 20-bar swing (between 1.5 and 3 ATR away); target 1 at 1.5× the risk; target 2 at 2.5–4× the risk. Targets are capped at +100% / −50% of price. Prices are rounded to the pair's tick size.
+4. **Optional LLM review** (`AI_SIGNAL_ENGINE=hybrid` and `ANTHROPIC_API_KEY` set). Claude (`LLM_MODEL`, default `claude-opus-5-5`) receives only numbers: the indicators, the last 30 closes and the proposed signal. It returns structured JSON (direction, confidence, rationale, key risks). Code then applies guardrails:
+   - the LLM can **agree** or **downgrade to HOLD**. It cannot create a trade the rules didn't propose, or flip BUY ↔ SELL; any disagreement gives HOLD;
+   - its confidence is held within ±15 of the rules' confidence;
+   - entry, stop and targets always come from the rules engine.
+
+   The request turns on server-side refusal fallbacks (`fallbacks: "default"`), so a rare policy refusal is retried on a fallback model within the same call. On any LLM error (timeout, rate limit, bad key, refusal) the rules signal is saved as is, and `meta.llm.reason` says why.
+5. **Lifecycle**: every 15 s, signals past `expiresAt` become `EXPIRED`. Active BUY/SELL signals become `HIT_SL` or `HIT_TP` (target 1) when the live bid (for longs) or ask (for shorts) crosses those levels.
+
+---
 
 ## API conventions
 

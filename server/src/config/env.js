@@ -60,7 +60,9 @@ const schema = z
     AI_SIGNAL_ENGINE: z.enum(['rules', 'hybrid']).default('hybrid'),
     ANTHROPIC_API_KEY: optionalKey,
     LLM_MODEL: z.string().default('claude-opus-5-5'),
-    SIGNAL_TTL_MINUTES: z.coerce.number().int().min(5).max(10_080).default(240),
+    LLM_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('low'),
+    LLM_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(45_000),
+    SIGNAL_TTL_MINUTES: z.coerce.number().int().min(5).max(43_200).default(10_080),
   })
   .superRefine((env, ctx) => {
     if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) {
@@ -142,6 +144,8 @@ export const config = Object.freeze({
     engine: env.AI_SIGNAL_ENGINE,
     anthropicKey: env.ANTHROPIC_API_KEY,
     llmModel: env.LLM_MODEL,
+    llmEffort: env.LLM_EFFORT,
+    llmTimeoutMs: env.LLM_TIMEOUT_MS,
     ttlMinutes: env.SIGNAL_TTL_MINUTES,
   },
 });

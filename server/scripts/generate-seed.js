@@ -144,7 +144,7 @@ function buildSeries(asset, { tf, seconds, bars }) {
   for (let i = 0; i < bars; i++) {
     const open = prevClose;
     const close = closes[i];
-    const wickScale = sigma * (0.25 + 0.9 * rand());
+    const wickScale = sigma * (0.1 + 0.45 * rand());
     const high = Math.max(open, close) * (1 + Math.abs(normal(rand)) * wickScale);
     const low = Math.min(open, close) * (1 - Math.abs(normal(rand)) * wickScale);
     // Volume rises with the size of the move (|return| / sigma) and has a lognormal base.

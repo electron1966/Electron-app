@@ -1,0 +1,88 @@
+/**
+ * Live forex quote providers. Each returns mid prices; the market service
+ * applies the asset's typical spread to derive bid/ask.
+ *
+ *   TwelveData       – /price, batch of symbols, ~8 req/min on the free plan
+ *   Alpha Vantage    – CURRENCY_EXCHANGE_RATE, one pair per call, 25 calls/day free
+ *   ExchangeRate-API – /latest/USD, a daily reference rate (coarse; last resort)
+ *
+ * Poll intervals are chosen to stay inside free-tier limits.
+ */
+import { getJson, ProviderError } from './http.js';
+
+export function createTwelveDataProvider(apiKey) {
+  const NAME = 'TWELVEDATA';
+  return {
+    name: NAME,
+    supportsCandles: false,
+    minPollMs: 30_000,
+    async ping() {},
+    /** @param pairs e.g. ['EUR/USD'] → Map<pair, { mid }> */
+    async quotes(pairs) {
+      const url = `https://api.twelvedata.com/price?symbol=${encodeURIComponent(pairs.join(','))}&apikey=${encodeURIComponent(apiKey)}`;
+      const data = await getJson(NAME, url);
+      if (data?.status === 'error') throw new ProviderError(NAME, data.message || 'API error', data.code);
+      // Single symbol → { price }, many → { 'EUR/USD': { price } }
+      const out = new Map();
+      if (pairs.length === 1) {
+        const mid = Number(data?.price);
+        if (mid > 0) out.set(pairs[0], { mid });
+      } else {
+        for (const p of pairs) {
+          const mid = Number(data?.[p]?.price);
+          if (mid > 0) out.set(p, { mid });
+        }
+      }
+      return out;
+    },
+  };
+}
+
+export function createAlphaVantageProvider(apiKey) {
+  const NAME = 'ALPHAVANTAGE';
+  let cursor = 0; // rotate through pairs: one call per poll to respect the daily cap
+  return {
+    name: NAME,
+    supportsCandles: false,
+    minPollMs: 20 * 60_000,
+    async ping() {},
+    async quotes(pairs) {
+      const pair = pairs[cursor++ % pairs.length];
+      const [from, to] = pair.split('/');
+      const url =
+        `https://www.alphavantage.co/query?function=CURRENCY_EXCHANGE_RATE` +
+        `&from_currency=${from}&to_currency=${to}&apikey=${encodeURIComponent(apiKey)}`;
+      const data = await getJson(NAME, url);
+      const rate = data?.['Realtime Currency Exchange Rate'];
+      if (!rate) throw new ProviderError(NAME, data?.Note || data?.Information || 'no rate in response');
+      const bid = Number(rate['8. Bid Price']);
+      const ask = Number(rate['9. Ask Price']);
+      const mid = bid > 0 && ask > 0 ? (bid + ask) / 2 : Number(rate['5. Exchange Rate']);
+      return new Map(mid > 0 ? [[pair, { mid }]] : []);
+    },
+  };
+}
+
+export function createExchangeRateProvider(apiKey) {
+  const NAME = 'EXCHANGERATE';
+  return {
+    name: NAME,
+    supportsCandles: false,
+    minPollMs: 60 * 60_000,
+    async ping() {},
+    async quotes(pairs) {
+      const data = await getJson(NAME, `https://v6.exchangerate-api.com/v6/${encodeURIComponent(apiKey)}/latest/USD`);
+      if (data?.result !== 'success') throw new ProviderError(NAME, data?.['error-type'] || 'API error');
+      const rates = data.conversion_rates || {};
+      const usdTo = (ccy) => (ccy === 'USD' ? 1 : Number(rates[ccy]));
+      const out = new Map();
+      for (const p of pairs) {
+        const [base, quote] = p.split('/');
+        // rates are "1 USD = x CCY", so BASE/QUOTE = usdTo(QUOTE) / usdTo(BASE)
+        const mid = usdTo(quote) / usdTo(base);
+        if (Number.isFinite(mid) && mid > 0) out.set(p, { mid });
+      }
+      return out;
+    },
+  };
+}

@@ -14,9 +14,11 @@
     "db:init": "node scripts/db-init.js",
     "db:seed": "node scripts/db-init.js --seed-only",
     "db:reset": "node scripts/db-init.js --reset",
-    "seed:generate": "node scripts/generate-seed.js"
+    "seed:generate": "node scripts/generate-seed.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",

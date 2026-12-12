@@ -1,0 +1,110 @@
+/**
+ * WebSocket market feed at /ws (public market data, no auth needed).
+ *
+ * Server → client
+ *   { type: 'snapshot', quotes: [...] }                   on connect
+ *   { type: 'quotes',   quotes: [...] }                   every tick
+ *   { type: 'candle',   symbol, timeframe, candle }       for subscribed pairs
+ *   { type: 'subscribed' | 'unsubscribed', symbol, timeframe }
+ *   { type: 'error', error, message }
+ *
+ * Client → server
+ *   { type: 'subscribe',   symbol: 'BTC-USD', timeframe: '1m' }
+ *   { type: 'unsubscribe', symbol: 'BTC-USD', timeframe: '1m' }
+ *   { type: 'ping' }  → { type: 'pong' }
+ */
+import { WebSocketServer } from 'ws';
+import { z } from 'zod';
+import { config } from '../config/env.js';
+import { marketService } from '../services/market/marketService.js';
+import { TIMEFRAMES, fromUrlSymbol } from '../utils/numbers.js';
+
+const MAX_SUBSCRIPTIONS = 20;
+const HEARTBEAT_MS = 30_000;
+
+const messageSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('subscribe'), symbol: z.string().max(20), timeframe: z.enum(TIMEFRAMES) }),
+  z.object({ type: z.literal('unsubscribe'), symbol: z.string().max(20), timeframe: z.enum(TIMEFRAMES) }),
+  z.object({ type: z.literal('ping') }),
+]);
+
+export function attachMarketSocket(server) {
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: 4096,
+    verifyClient: ({ origin }) => !origin || config.clientOrigins.includes(origin),
+  });
+
+  const send = (ws, msg) => {
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+  };
+
+  wss.on('connection', (ws) => {
+    ws.isAlive = true;
+    ws.subs = new Set(); // 'BTC/USD|1m'
+    ws.on('pong', () => (ws.isAlive = true));
+    send(ws, { type: 'snapshot', quotes: marketService.getQuotes() });
+
+    ws.on('message', (raw) => {
+      let msg;
+      try {
+        msg = messageSchema.parse(JSON.parse(raw.toString()));
+      } catch {
+        return send(ws, { type: 'error', error: 'BAD_MESSAGE', message: 'Unrecognised message' });
+      }
+      if (msg.type === 'ping') return send(ws, { type: 'pong' });
+
+      const asset = marketService.getAsset(fromUrlSymbol(msg.symbol));
+      if (!asset) return send(ws, { type: 'error', error: 'UNKNOWN_SYMBOL', message: `Unknown symbol ${msg.symbol}` });
+      const key = `${asset.symbol}|${msg.timeframe}`;
+
+      if (msg.type === 'subscribe') {
+        if (!ws.subs.has(key) && ws.subs.size >= MAX_SUBSCRIPTIONS) {
+          return send(ws, { type: 'error', error: 'TOO_MANY_SUBSCRIPTIONS', message: `Max ${MAX_SUBSCRIPTIONS}` });
+        }
+        ws.subs.add(key);
+      } else {
+        ws.subs.delete(key);
+      }
+      send(ws, { type: `${msg.type}d`, symbol: asset.urlSymbol, timeframe: msg.timeframe });
+    });
+  });
+
+  const onQuotes = (quotes) => {
+    const payload = JSON.stringify({ type: 'quotes', quotes });
+    for (const ws of wss.clients) if (ws.readyState === ws.OPEN) ws.send(payload);
+  };
+  const onCandles = (updates) => {
+    for (const ws of wss.clients) {
+      if (!ws.subs?.size) continue;
+      for (const u of updates) {
+        if (ws.subs.has(`${u.symbol}|${u.timeframe}`)) {
+          send(ws, { type: 'candle', symbol: u.symbol.replace('/', '-'), timeframe: u.timeframe, candle: u.bar });
+        }
+      }
+    }
+  };
+  marketService.on('quotes', onQuotes);
+  marketService.on('candles', onCandles);
+
+  // Drop connections that stop answering pings.
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!ws.isAlive) {
+        ws.terminate();
+        continue;
+      }
+      ws.isAlive = false;
+      ws.ping();
+    }
+  }, HEARTBEAT_MS);
+  heartbeat.unref?.();
+
+  wss.on('close', () => {
+    clearInterval(heartbeat);
+    marketService.off('quotes', onQuotes);
+    marketService.off('candles', onCandles);
+  });
+  return wss;
+}

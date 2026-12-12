@@ -8,6 +8,9 @@ import { config } from './config/env.js';
 import { securityHeaders, corsMiddleware, apiLimiter, requestId } from './middleware/security.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import healthRouter from './routes/health.js';
+import authRouter from './routes/auth.js';
+import marketRouter from './routes/market.js';
+import signalsRouter from './routes/signals.js';
 
 export function createApp() {
   const app = express();
@@ -26,8 +29,10 @@ export function createApp() {
   app.use('/api/health', healthRouter);
 
   app.use('/api', apiLimiter);
-  // Phase 2+: /api/auth, /api/market, /api/signals
-  // Phase 3+: /api/orders, /api/portfolio
+  app.use('/api/auth', authRouter);
+  app.use('/api/market', marketRouter);
+  app.use('/api/signals', signalsRouter);
+  // Phase 3: /api/orders, /api/portfolio
 
   app.use('/api', notFoundHandler);
   app.use(errorHandler);

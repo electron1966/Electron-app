@@ -2,9 +2,26 @@ import http from 'node:http';
 import { config } from './config/env.js';
 import { createApp } from './app.js';
 import { pingDb, closePool } from './db/pool.js';
+import { marketService } from './services/market/marketService.js';
+import { startSignalMaintenance, stopSignalMaintenance } from './services/signals/signalService.js';
+import { attachMarketSocket } from './ws/marketSocket.js';
 
 const app = createApp();
 const server = http.createServer(app);
+const wss = attachMarketSocket(server);
+
+const MARKET_RETRY_MS = 10_000;
+
+/** Market data needs the database; keep retrying until it is reachable. */
+async function startMarket() {
+  try {
+    await marketService.start();
+    startSignalMaintenance();
+  } catch (err) {
+    console.error(`[market] could not start (${err.code || err.message}); retrying in ${MARKET_RETRY_MS / 1000}s`);
+    setTimeout(startMarket, MARKET_RETRY_MS).unref();
+  }
+}
 
 async function start() {
   try {
@@ -16,8 +33,9 @@ async function start() {
   }
 
   server.listen(config.port, () => {
-    console.log(`[api] TradeSignal AI listening on http://localhost:${config.port} (${config.env})`);
+    console.log(`[api] TradeSignal AI listening on http://localhost:${config.port} (${config.env}), WebSocket at /ws`);
   });
+  await startMarket();
 }
 
 let shuttingDown = false;
@@ -25,7 +43,11 @@ async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`[api] ${signal} received, shutting down…`);
+  stopSignalMaintenance();
+  for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
+  wss.close();
   server.close(async () => {
+    await marketService.stop().catch(() => {});
     await closePool().catch(() => {});
     process.exit(0);
   });
