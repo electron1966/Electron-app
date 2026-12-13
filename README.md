@@ -27,7 +27,7 @@ A full-stack trading terminal for **crypto** (`BTC/USD`, `ETH/USD`, `SOL/USD`) a
 ## Project layout
 
 ```
-tradesignal-ai/
+Electron-app/
 ├── README.md
 └── server/
     ├── .env.example            # every setting, documented
@@ -86,7 +86,7 @@ docker run -d --name tradesignal-mysql -p 3306:3306 \
 ## 2. Configure the server
 
 ```bash
-cd tradesignal-ai/server
+cd server
 cp .env.example .env
 npm install
 ```
