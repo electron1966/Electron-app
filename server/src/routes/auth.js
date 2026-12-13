@@ -77,6 +77,14 @@ router.post(
   })
 );
 
+/** GET /api/auth/demo – { available } : is there a demo login to offer on the sign-in page? */
+router.get(
+  '/demo',
+  asyncHandler(async (req, res) => {
+    res.json({ available: await auth.demoAvailable() });
+  })
+);
+
 /** GET /api/auth/me – profile + wallet balances. */
 router.get(
   '/me',

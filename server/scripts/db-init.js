@@ -12,6 +12,15 @@
  *   --seed-only     apply seed.sql, skip schema
  *   --reset         drop this app's tables first (never the whole database)
  *   --yes           skip the interactive confirmation for --reset
+ *   --wait          retry the connection for up to DB_WAIT_SECONDS (default 90) –
+ *                   for containers that start before MySQL is ready
+ *   --seed-if-empty apply seed.sql only if it has never completed. Used on
+ *                   every container start: the sample candles are timed from
+ *                   NOW(), so re-seeding a live database would drop sample bars
+ *                   into any gap in its real price history.
+ *
+ * SEED_DEMO_USER=false leaves out the demo login (a public site should not ship
+ * an account whose password is in the README).
  *
  * Safety
  *   - schema.sql / seed.sql are idempotent, so init and seed can be re-run.
@@ -52,7 +61,12 @@ const flags = {
   seedOnly: args.has('--seed-only'),
   reset: args.has('--reset'),
   yes: args.has('--yes') || args.has('-y'),
+  wait: args.has('--wait'),
+  seedIfEmpty: args.has('--seed-if-empty'),
 };
+const seedDemoUser = !['false', '0', 'no'].includes(String(process.env.SEED_DEMO_USER ?? '').toLowerCase());
+const DEMO_START = '-- ─── Demo user';
+const DEMO_END = '-- ─── Sample OHLCV candles';
 
 function fail(msg) {
   console.error(`\n✖ ${msg}\n`);
@@ -61,6 +75,7 @@ function fail(msg) {
 
 if (flags.schemaOnly && flags.seedOnly) fail('Use either --schema-only or --seed-only, not both.');
 if (flags.reset && flags.seedOnly) fail('--reset drops tables, so it cannot be combined with --seed-only.');
+if (flags.seedIfEmpty && (flags.schemaOnly || flags.seedOnly)) fail('--seed-if-empty cannot be combined with --schema-only or --seed-only.');
 
 let db;
 try {
@@ -86,8 +101,17 @@ async function confirm(question) {
   return answer.trim() === db.database;
 }
 
+/** seed.sql without the demo user, wallet and watchlist (the block between two section markers). */
+function withoutDemoUser(sql) {
+  const start = sql.indexOf(DEMO_START);
+  const end = sql.indexOf(DEMO_END);
+  if (start < 0 || end < start) fail('seed.sql has no demo-user section markers; cannot apply SEED_DEMO_USER=false');
+  return sql.slice(0, start) + sql.slice(end);
+}
+
 async function runSqlFile(conn, file) {
-  const sql = await readFile(path.join(DB_DIR, file), 'utf8');
+  let sql = await readFile(path.join(DB_DIR, file), 'utf8');
+  if (file === 'seed.sql' && !seedDemoUser) sql = withoutDemoUser(sql);
   const started = Date.now();
   await conn.query(sql);
   console.log(`✔ applied ${file} (${Date.now() - started} ms)`);
@@ -110,21 +134,35 @@ async function migrate(conn) {
   }
 }
 
+function reportConnectError(err) {
+  const hint =
+    err.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED'
+      ? '\n  MySQL 8 auth needs TLS or key retrieval: set DB_SSL=true, or for a local/dev server' +
+        '\n  DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true (see server/.env.example).'
+      : '';
+  fail(`Cannot connect to MySQL: ${err.code || ''} ${err.message.split('. ')[0]}${hint}`);
+}
+
 async function main() {
   console.log(`→ MySQL ${db.user}@${db.host}:${db.port}, database "${db.database}"`);
 
   // 1. Server-level connection (no default DB) to create the database if needed.
   let conn;
-  try {
-    const { database: _omit, ...serverOpts } = db;
-    conn = await mysql.createConnection({ ...serverOpts, multipleStatements: true });
-  } catch (err) {
-    const hint =
-      err.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED'
-        ? '\n  MySQL 8 auth needs TLS or key retrieval: set DB_SSL=true, or for a local/dev server' +
-          '\n  DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true (see server/.env.example).'
-        : '';
-    fail(`Cannot connect to MySQL: ${err.code || ''} ${err.message.split('. ')[0]}${hint}`);
+  const { database: _omit, ...serverOpts } = db;
+  const waitUntil = Date.now() + Number(process.env.DB_WAIT_SECONDS || 90) * 1000;
+  for (;;) {
+    try {
+      conn = await mysql.createConnection({ ...serverOpts, multipleStatements: true });
+      break;
+    } catch (err) {
+      const retryable = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNRESET', 'PROTOCOL_CONNECTION_LOST'];
+      if (flags.wait && retryable.includes(err.code) && Date.now() < waitUntil) {
+        console.log(`… MySQL not reachable yet (${err.code}); retrying in 3s`);
+        await new Promise((r) => setTimeout(r, 3000));
+        continue;
+      }
+      reportConnectError(err);
+    }
   }
 
   try {
@@ -163,7 +201,17 @@ async function main() {
       await runSqlFile(conn, 'schema.sql');
       await migrate(conn);
     }
-    if (!flags.schemaOnly) await runSqlFile(conn, 'seed.sql');
+    let seed = !flags.schemaOnly;
+    if (seed && flags.seedIfEmpty) {
+      // The SEED candles are inserted by seed.sql's last statement, so their
+      // presence means an earlier seed ran to the end (a half-applied one is re-run).
+      const [[{ done }]] = await conn.query(
+        "SELECT EXISTS(SELECT 1 FROM market_candles WHERE source = 'SEED') AS done"
+      );
+      seed = !Number(done);
+      if (!seed) console.log('✔ seed skipped (already applied)');
+    }
+    if (seed) await runSqlFile(conn, 'seed.sql');
 
     const [[counts]] = await conn.query(
       `SELECT (SELECT COUNT(*) FROM assets)         AS assets,
@@ -175,7 +223,7 @@ async function main() {
       `\nDatabase ready: ${counts.assets} assets, ${counts.candles} candles, ` +
         `${counts.users} users, ${counts.wallets} wallets.`
     );
-    if (!flags.schemaOnly) console.log('Demo login: demo@tradesignal.local / Demo@12345');
+    if (seed && seedDemoUser) console.log('Demo login: demo@tradesignal.local / Demo@12345');
   } catch (err) {
     if (err.code === 'ER_NO_SUCH_TABLE' && flags.seedOnly) {
       fail(`Tables are missing – run "npm run db:init" first. (${err.message})`);

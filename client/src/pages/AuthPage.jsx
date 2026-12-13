@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Activity } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Button } from '../components/ui/Button.jsx';
 import { Field } from '../components/ui/Field.jsx';
 import { DISCLAIMER } from '../components/layout/Disclaimer.jsx';
+import { authApi } from '../api/endpoints.js';
 
 const DEMO = { email: 'demo@tradesignal.local', password: 'Demo@12345' };
 
@@ -28,6 +29,17 @@ export function AuthPage({ mode }) {
   const [touched, setTouched] = useState(false);
   const [serverError, setServerError] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Offer the demo login only where it exists (public deployments leave it out).
+  const [demo, setDemo] = useState(false);
+
+  useEffect(() => {
+    if (mode !== 'login') return undefined;
+    let live = true;
+    authApi.demoAvailable().then((ok) => live && setDemo(ok), () => {});
+    return () => {
+      live = false;
+    };
+  }, [mode]);
 
   if (status === 'authenticated') return <Navigate to={location.state?.from ?? '/'} replace />;
 
@@ -89,7 +101,7 @@ export function AuthPage({ mode }) {
           <Button type="submit" className="w-full" loading={busy}>
             {mode === 'register' ? 'Create account' : 'Sign in'}
           </Button>
-          {mode === 'login' && (
+          {mode === 'login' && demo && (
             <Button variant="ghost" className="w-full" disabled={busy} onClick={() => submit(null, DEMO)}>
               Use the demo account
             </Button>

@@ -84,7 +84,7 @@ CREATE TEMPORARY TABLE seed_candles (
   o DECIMAL(24,10) NOT NULL, h DECIMAL(24,10) NOT NULL,
   l DECIMAL(24,10) NOT NULL, c DECIMAL(24,10) NOT NULL,
   v DECIMAL(28,8)  NOT NULL
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- BTC/USD 1m (300 bars)
 INSERT INTO seed_candles (symbol, timeframe, bar, o, h, l, c, v) VALUES

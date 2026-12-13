@@ -8,6 +8,7 @@ export const authApi = {
   register: (body) => post('/auth/register', body),
   logout: () => post('/auth/logout'),
   me: () => get('/auth/me'),
+  demoAvailable: () => get('/auth/demo').then((d) => d.available),
 };
 
 export const marketApi = {

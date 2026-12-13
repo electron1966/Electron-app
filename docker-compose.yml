@@ -1,0 +1,78 @@
+# TradeSignal AI on one server (any VPS with Docker): MySQL + the app + Caddy (HTTPS).
+#
+#   cp .env.production.example .env     # then fill it in
+#   docker compose up -d --build
+#
+# See DEPLOY.md.
+name: tradesignal
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: tradesignal
+      MYSQL_USER: tradesignal
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    # No ports: MySQL is only reachable from the app on the private network.
+
+  app:
+    build: .
+    image: tradesignal-ai
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4100
+      CLIENT_ORIGIN: https://${DOMAIN:?set DOMAIN in .env}
+      COOKIE_SECURE: "true"
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_USER: tradesignal
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      DB_NAME: tradesignal
+      # MySQL is only on the compose network (no published port).
+      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
+      DB_TRUSTED_NETWORK: "true"
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env}
+      SEED_DEMO_USER: ${SEED_DEMO_USER:-false}
+      MARKET_DATA_MODE: ${MARKET_DATA_MODE:-auto}
+      TWELVEDATA_API_KEY: ${TWELVEDATA_API_KEY:-}
+      COINGECKO_API_KEY: ${COINGECKO_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_SIGNAL_ENGINE: ${AI_SIGNAL_ENGINE:-hybrid}
+    # Not published: only Caddy talks to it. For a quick test without a
+    # domain, add  ports: ["4100:4100"]  (plain HTTP – login won't persist).
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

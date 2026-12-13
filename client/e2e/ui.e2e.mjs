@@ -64,13 +64,19 @@ await page.getByLabel('Password').fill('short');
 await page.getByRole('button', { name: 'Create account' }).click();
 ok(await page.getByText('At least 8 characters').isVisible(), 'register: password rule shown');
 
-// Demo button signs in
+// Demo button signs in – or is hidden where there is no demo account (SEED_DEMO_USER=false)
+const demoAvailable = await page.evaluate(() => fetch('/api/auth/demo').then((r) => r.json()).then((d) => d.available));
 await page.goto(`${URL}/login`);
-await page.getByRole('button', { name: 'Use the demo account' }).click();
-await page.getByRole('heading', { name: 'BTC/USD' }).waitFor({ timeout: 15000 });
-ok(true, 'demo account sign-in');
-await page.getByRole('button', { name: /Sign out/ }).click();
-await page.getByRole('heading', { name: 'Sign in' }).waitFor();
+if (demoAvailable) {
+  await page.getByRole('button', { name: 'Use the demo account' }).click();
+  await page.getByRole('heading', { name: 'BTC/USD' }).waitFor({ timeout: 15000 });
+  ok(true, 'demo account sign-in');
+  await page.getByRole('button', { name: /Sign out/ }).click();
+  await page.getByRole('heading', { name: 'Sign in' }).waitFor();
+} else {
+  await page.waitForLoadState('networkidle');
+  ok(!(await page.getByRole('button', { name: 'Use the demo account' }).isVisible()), 'no demo account: demo button hidden');
+}
 
 // Register a fresh account (clean state for the rest of the run)
 await page.goto(`${URL}/register`);

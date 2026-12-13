@@ -263,7 +263,7 @@ emit('  bar       INT UNSIGNED   NOT NULL,');
 emit('  o DECIMAL(24,10) NOT NULL, h DECIMAL(24,10) NOT NULL,');
 emit('  l DECIMAL(24,10) NOT NULL, c DECIMAL(24,10) NOT NULL,');
 emit('  v DECIMAL(28,8)  NOT NULL');
-emit(') ENGINE=InnoDB;');
+emit(') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;');
 emit();
 
 let rowCount = 0;

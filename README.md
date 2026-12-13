@@ -22,6 +22,8 @@ A full-stack trading terminal for **crypto** (`BTC/USD`, `ETH/USD`, `SOL/USD`) a
 | 4 | React trading terminal, live chart, signal panel, order ticket, portfolio / history / signals views | ✅ done |
 | 5 | End-to-end wiring check (API + browser e2e suites), single-origin production serving, root scripts, run guide | ✅ done |
 
+**Putting it online:** see [DEPLOY.md](DEPLOY.md) (Railway, or your own server with Docker Compose and automatic HTTPS).
+
 ---
 
 ## Quick start
@@ -140,7 +142,7 @@ All other variables have working defaults. See [Environment variables](#environm
 MySQL 8 users use `caching_sha2_password` by default. Over a plain (non-TLS) connection the driver then needs the server's RSA key, and refuses with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` unless you choose one of these:
 
 - **Local/dev MySQL** (localhost or a Docker network): `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true` (this is the default in `.env.example`).
-- **Remote or production MySQL**: `DB_SSL=true`, plus `DB_SSL_CA=/path/to/ca.pem` if the server uses a private CA. Key retrieval without TLS is refused when `NODE_ENV=production`.
+- **Remote or production MySQL**: `DB_SSL=true`, plus `DB_SSL_CA=/path/to/ca.pem` if the server uses a private CA. Key retrieval without TLS is refused when `NODE_ENV=production`, unless `DB_TRUSTED_NETWORK=true` says MySQL is only reachable over a private network (the Docker Compose and Railway setups in [DEPLOY.md](DEPLOY.md)).
 
 ## 3. Initialise the database
 
@@ -286,7 +288,7 @@ All money, price and quantity columns are `DECIMAL`, and mysql2 returns them as 
 ### Seed data
 
 - **6 assets** with realistic precision (BTC 2 dp, EUR/USD 5 dp, USD/JPY 3 dp), pip sizes and spreads.
-- **Demo user** `demo@tradesignal.local` / `Demo@12345`, a **$100,000** USD paper wallet (with its ledger entry) and a 4-asset watchlist.
+- **Demo user** `demo@tradesignal.local` / `Demo@12345`, a **$100,000** USD paper wallet (with its ledger entry) and a 4-asset watchlist. Left out with `SEED_DEMO_USER=false`.
 - **7,590 sample candles**: 300 bars each of `1m`, `5m` and `1h`, and 365 bars of `1D`, for every asset. They come from a seeded random walk with each asset's volatility, alternating trend regimes, volatility clustering and volume that rises on big moves, so the RSI, MACD and EMA indicators have real patterns to react to. **This is sample data, not real market history.** Timestamps are worked out from `NOW()` when you seed, so the newest bar is always the current one.
 
 Re-seeding never resets balances or overwrites candles that already exist.
@@ -308,6 +310,8 @@ All live in `server/.env` and are validated at startup. A bad value stops the se
 | `DB_CONNECTION_LIMIT` | `10` | pool size |
 | `DB_SSL` / `DB_SSL_CA` | `false` / – | TLS to MySQL |
 | `DB_ALLOW_PUBLIC_KEY_RETRIEVAL` | `false` (`true` in the example) | local MySQL 8 only, see above |
+| `DB_TRUSTED_NETWORK` | `false` | production: allow key retrieval without TLS because MySQL is only on a private network |
+| `SEED_DEMO_USER` | `true` | `false` leaves the demo login out of the seed; the login page then hides "Use the demo account" |
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | – | **required**, 32+ chars, must differ |
 | `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL_DAYS` | `15m` / `7` | token lifetimes |
 | `COOKIE_SECURE` | `false` | must be `true` in production (HTTPS) |
@@ -347,7 +351,7 @@ Both run against a **running** server. Use simulator mode so prices move and fil
 cd server && MARKET_DATA_MODE=simulator RATE_LIMIT_MAX=5000 AUTH_RATE_LIMIT_MAX=500 npm start
 
 # terminal 2
-npm run test:e2e      # API: 71 checks
+npm run test:e2e      # API: 72 checks
 npm run test:ui       # browser: 31 checks
 ```
 
@@ -401,6 +405,7 @@ All endpoints are under `/api`. 🔒 = needs `Authorization: Bearer <accessToken
 | `POST /auth/refresh` | – (uses the cookie) | `200 { user, accessToken }` + a **new** refresh cookie |
 | `POST /auth/logout` | – | `204`, refresh token revoked, cookie cleared |
 | 🔒 `GET /auth/me` | – | `{ user, wallets: [{ currency, balance, reserved, available }] }` |
+| `GET /auth/demo` | – | `{ available }`: whether the demo login exists (the login page shows its button only then) |
 
 - **Access token**: JWT (HS256), 15 minutes by default. The client keeps it in memory and sends it as a Bearer header.
 - **Refresh token**: random, opaque, in an `HttpOnly`, `SameSite=Strict` cookie scoped to `/api/auth`. The database stores only its HMAC hash. Each refresh **rotates** it. If an already-rotated token is presented again, that looks like theft: **every session of that user is revoked** (`401 REFRESH_TOKEN_REUSED`).

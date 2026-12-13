@@ -76,6 +76,11 @@ await sleep(300);
 ok(wsEvents[0]?.type === 'authenticated', 'ws auth');
 
 console.log('\n— summary / validation');
+{
+  const demo = await api('GET', '/auth/demo');
+  const n = await sql("SELECT COUNT(*) FROM users WHERE email = 'demo@tradesignal.local' AND status = 'ACTIVE'");
+  ok(demo.status === 200 && demo.body.available === Number(n) > 0, 'demo availability matches the database', demo.body);
+}
 let s = await api('GET', '/portfolio/summary', T);
 const START = s.body.balance;
 ok(s.status === 200 && START > 1000 && s.body.freeMargin === START && s.body.netDeposits === START, `summary starts at the opening balance (${START})`, s.body);

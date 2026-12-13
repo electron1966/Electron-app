@@ -8,7 +8,9 @@
  *   - TLS                         → DB_SSL=true  (optionally DB_SSL_CA=/path/ca.pem), or
  *   - RSA public-key retrieval    → DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true
  * Public-key retrieval over plain TCP is only safe on a trusted network
- * (localhost / docker network). It is refused in production.
+ * (localhost / docker network). It is refused in production unless
+ * DB_TRUSTED_NETWORK=true says the database is only reachable over a private
+ * network (a docker-compose network, a hosting platform's private network).
  */
 import { readFileSync } from 'node:fs';
 
@@ -31,8 +33,11 @@ export function dbConnectionOptions(env = process.env) {
   }
 
   if (truthy(env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL)) {
-    if (env.NODE_ENV === 'production' && !opts.ssl) {
-      throw new Error('DB_ALLOW_PUBLIC_KEY_RETRIEVAL is not allowed in production without DB_SSL=true');
+    if (env.NODE_ENV === 'production' && !opts.ssl && !truthy(env.DB_TRUSTED_NETWORK)) {
+      throw new Error(
+        'DB_ALLOW_PUBLIC_KEY_RETRIEVAL is not allowed in production without DB_SSL=true ' +
+          '(or DB_TRUSTED_NETWORK=true when MySQL is only reachable over a private network)'
+      );
     }
     opts.allowPublicKeyRetrieval = true;
   }

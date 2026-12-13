@@ -43,6 +43,9 @@ const schema = z
     DB_SSL: bool.default(false),
     DB_SSL_CA: z.string().optional(),
     DB_ALLOW_PUBLIC_KEY_RETRIEVAL: bool.default(false),
+    // MySQL is only reachable over a private network (docker network, platform
+    // private networking): allows key retrieval without TLS in production.
+    DB_TRUSTED_NETWORK: bool.default(false),
 
     JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
     JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
@@ -90,8 +93,12 @@ const schema = z
           ctx.addIssue({ code: 'custom', path: [key], message: 'still set to the .env.example placeholder' });
         }
       }
-      if (env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL && !env.DB_SSL) {
-        ctx.addIssue({ code: 'custom', path: ['DB_ALLOW_PUBLIC_KEY_RETRIEVAL'], message: 'use DB_SSL=true in production instead' });
+      if (env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL && !env.DB_SSL && !env.DB_TRUSTED_NETWORK) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['DB_ALLOW_PUBLIC_KEY_RETRIEVAL'],
+          message: 'use DB_SSL=true in production (or DB_TRUSTED_NETWORK=true for a private-network MySQL)',
+        });
       }
       if (!env.COOKIE_SECURE) {
         ctx.addIssue({ code: 'custom', path: ['COOKIE_SECURE'], message: 'must be true in production (HTTPS only)' });

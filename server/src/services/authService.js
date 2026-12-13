@@ -184,6 +184,15 @@ export async function logout(presentedToken) {
   ]);
 }
 
+/** The seeded demo login (left out of public deployments with SEED_DEMO_USER=false). */
+export const DEMO_EMAIL = 'demo@tradesignal.local';
+
+/** Whether the demo account exists and can sign in, so the login page only offers it then. */
+export async function demoAvailable() {
+  const row = await queryOne("SELECT 1 AS ok FROM users WHERE email = ? AND status = 'ACTIVE'", [DEMO_EMAIL]);
+  return Boolean(row);
+}
+
 export async function getProfile(userId) {
   const user = await queryOne('SELECT * FROM users WHERE id = ?', [userId]);
   if (!user) throw unauthorized('Account no longer exists');
