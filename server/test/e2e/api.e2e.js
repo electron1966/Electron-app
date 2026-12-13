@@ -151,18 +151,28 @@ ok(r.status === 201 && r.body.order.status === 'FILLED' && r.body.order.avgFillP
 r = await api('POST', '/orders', T, { symbol: 'ETH-USD', side: 'BUY', type: 'LIMIT', quantity: 1, limitPrice: 1234.567 });
 ok(r.status === 422 && r.body.error === 'INVALID_PRICE', 'off-tick limit price rejected');
 
-// Risk engine fill: a SOL buy limit 1 tick under the ask fills when the random walk dips.
-q = await quote('SOL/USD');
-r = await api('POST', '/orders', T, { symbol: 'SOL-USD', side: 'BUY', type: 'LIMIT', quantity: 1, limitPrice: Number((q.ask - 0.05).toFixed(2)) });
-const solLimit = r.body.order;
+// Risk engine fill: a SOL buy limit 1 tick under the ask rests, then fills
+// when the random walk dips. The walk can drift up for a while, so an order
+// that hasn't filled in 15s is cancelled and re-rested under the new ask.
+// One that fills on arrival (the ask moved under it first) doesn't count.
+const restSolLimit = async () => {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const sq = await quote('SOL/USD');
+    const res = await api('POST', '/orders', T, { symbol: 'SOL-USD', side: 'BUY', type: 'LIMIT', quantity: 1, limitPrice: Number((sq.ask - 0.01).toFixed(2)) });
+    if (res.body.order?.status === 'OPEN') return res.body.order;
+  }
+  return null;
+};
+let solLimit = await restSolLimit();
 let filled = null;
-for (let i = 0; i < 40 && !filled; i++) {
+for (let i = 1; i <= 180 && solLimit && !filled; i++) {
   await sleep(500);
   const o = (await api('GET', `/orders/${solLimit.id}`, T)).body;
   if (o.order.status === 'FILLED') filled = o;
+  else if (i % 30 === 0 && (await api('DELETE', `/orders/${solLimit.id}`, T)).status === 200) solLimit = await restSolLimit();
 }
 ok(filled && filled.order.avgFillPrice <= solLimit.limitPrice && filled.order.reservedAmount === 0, 'risk engine fills resting limit at limit or better', filled?.order ?? solLimit);
-ok(wsEvents.some((e) => e.event === 'order_filled' && e.data.order.id === solLimit.id), 'ws: order_filled event for engine fill');
+ok(wsEvents.some((e) => e.event === 'order_filled' && e.data.order.id === solLimit?.id), 'ws: order_filled event for engine fill');
 await ledgerCheck(demoId, 'after engine fill');
 
 console.log('\n— idempotency + signals');
@@ -196,13 +206,18 @@ r = await api('POST', `/portfolio/positions/${btcPos.id}/close`, T, {});
 ok(r.status === 201 && r.body.position.status === 'CLOSED', 'full close', r.body.position);
 r = await api('POST', `/portfolio/positions/${btcPos.id}/close`, T, {});
 ok(r.status === 422 && r.body.error === 'POSITION_CLOSED', 'close twice → 422');
-// SL trigger: SOL SL a hair under the bid
-q = await quote('SOL/USD');
-await api('PATCH', `/portfolio/positions/${solPos.id}`, T, { stopLoss: Number((q.bid - 0.02).toFixed(2)) });
+// SL trigger: SOL SL a tick under the bid. If the walk drifts up instead,
+// trail it to a tick under the new bid every 10s until it triggers.
+const tightenSl = async () => {
+  const sq = await quote('SOL/USD');
+  await api('PATCH', `/portfolio/positions/${solPos.id}`, T, { stopLoss: Number((sq.bid - 0.01).toFixed(2)) });
+};
+await tightenSl();
 let slClosed = false;
-for (let i = 0; i < 40 && !slClosed; i++) {
+for (let i = 1; i <= 180 && !slClosed; i++) {
   await sleep(500);
   slClosed = await sql(`SELECT status FROM positions WHERE id=${solPos.id}`) === 'CLOSED';
+  if (!slClosed && i % 20 === 0) await tightenSl();
 }
 ok(slClosed && await sql(`SELECT source FROM orders WHERE position_id=${solPos.id} ORDER BY id DESC LIMIT 1`) === 'STOP_LOSS', 'stop-loss triggered by risk engine');
 ok(wsEvents.some((e) => e.event === 'position_closed' && e.data.reason === 'STOP_LOSS'), 'ws: position_closed event');
@@ -220,7 +235,7 @@ ok(r.body.items.length === 4 && r.body.items.every((t) => t.symbol === 'BTC/USD'
 r = await api('GET', '/portfolio/transactions?type=FEE&limit=5', T);
 ok(r.body.items.length === 5 && r.body.items.every((t) => t.type === 'FEE' && t.amount < 0), 'ledger filtered by type');
 r = await api('GET', '/orders?status=CANCELLED', T);
-ok(r.body.items.length === 1, 'orders filtered by status');
+ok(r.body.items.length >= 1 && r.body.items.every((o) => o.status === 'CANCELLED'), 'orders filtered by status', r.body.items.map((o) => o.status));
 s = (await api('GET', '/portfolio/summary', T)).body;
 ok(Math.abs(s.equity - (s.balance + s.unrealizedPnl)) < 1e-6 && s.realizedPnl !== 0 && s.feesPaid > 0, 'summary consistent', s);
 const otherUser = await api('POST', '/auth/register', null, { email: `e2e-b-${stamp}@example.test`, password: 'E2e-pass-123', displayName: 'E2E other' });

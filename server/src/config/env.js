@@ -5,6 +5,12 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+// Process-wide: a missing field reads "Required" (in API error details and
+// here) rather than zod's "expected string, received undefined".
+z.config({
+  customError: (iss) => (iss.code === 'invalid_type' && iss.input === undefined ? 'Required' : undefined),
+});
+
 const PLACEHOLDER_SECRET = /^replace-with/i;
 
 const bool = z
@@ -22,7 +28,7 @@ const schema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(4100),
     CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
     // Serve the built React app (client/dist) from this server when it exists.
-    SERVE_CLIENT: bool.default('true'),
+    SERVE_CLIENT: bool.default(true),
     CLIENT_DIST_DIR: z.string().default(''),
 
     DB_HOST: z.string().min(1).default('127.0.0.1'),
@@ -34,15 +40,15 @@ const schema = z
       .regex(/^[A-Za-z0-9_]+$/, 'DB_NAME may only contain letters, digits and underscores')
       .default('tradesignal'),
     DB_CONNECTION_LIMIT: z.coerce.number().int().min(1).max(100).default(10),
-    DB_SSL: bool.default('false'),
+    DB_SSL: bool.default(false),
     DB_SSL_CA: z.string().optional(),
-    DB_ALLOW_PUBLIC_KEY_RETRIEVAL: bool.default('false'),
+    DB_ALLOW_PUBLIC_KEY_RETRIEVAL: bool.default(false),
 
     JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
     JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
     JWT_ACCESS_TTL: z.string().default('15m'),
     JWT_REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
-    COOKIE_SECURE: bool.default('false'),
+    COOKIE_SECURE: bool.default(false),
     BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
 
     RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
