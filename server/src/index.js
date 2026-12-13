@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { config } from './config/env.js';
 import { createApp } from './app.js';
+import { clientDistDir } from './staticClient.js';
 import { pingDb, closePool } from './db/pool.js';
 import { marketService } from './services/market/marketService.js';
 import { startSignalMaintenance, stopSignalMaintenance } from './services/signals/signalService.js';
@@ -36,6 +37,8 @@ async function start() {
 
   server.listen(config.port, () => {
     console.log(`[api] TradeSignal AI listening on http://localhost:${config.port} (${config.env}), WebSocket at /ws`);
+    const dist = clientDistDir();
+    console.log(dist ? `[web] serving the client from ${dist} at http://localhost:${config.port}/` : '[web] client not built (run "npm run build" in client/) – API only');
   });
   await startMarket();
 }

@@ -13,6 +13,26 @@ export const securityHeaders = helmet({
   crossOriginResourcePolicy: { policy: 'same-site' },
 });
 
+/**
+ * Headers for the built React app when this server serves it (same origin
+ * as the API, so 'self' covers fetch and the WebSocket).
+ */
+export const clientSecurityHeaders = helmet({
+  contentSecurityPolicy: {
+    useDefaults: true,
+    directives: {
+      'default-src': ["'self'"],
+      'script-src': ["'self'"],
+      'style-src': ["'self'", "'unsafe-inline'"],
+      'img-src': ["'self'", 'data:'],
+      'connect-src': ["'self'"],
+      'frame-ancestors': ["'none'"],
+      'upgrade-insecure-requests': config.isProd ? [] : null,
+    },
+  },
+  crossOriginResourcePolicy: { policy: 'same-site' },
+});
+
 /** CORS restricted to the configured client origin(s); cookies allowed. */
 export const corsMiddleware = cors({
   origin(origin, cb) {

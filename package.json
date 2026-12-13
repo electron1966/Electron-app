@@ -1,0 +1,22 @@
+{
+  "name": "tradesignal-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TradeSignal AI – crypto and forex paper-trading platform (server + client).",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "install:all": "npm --prefix server ci && npm --prefix client ci",
+    "db:init": "npm --prefix server run db:init",
+    "db:reset": "npm --prefix server run db:reset",
+    "dev": "node scripts/dev.mjs",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start",
+    "test": "npm --prefix server test && npm --prefix client test",
+    "lint": "npm --prefix client run lint",
+    "test:e2e": "npm --prefix server run test:e2e",
+    "test:ui": "npm --prefix client run test:ui"
+  }
+}

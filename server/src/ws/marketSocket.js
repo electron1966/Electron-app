@@ -28,6 +28,14 @@ import { verifyAccessToken } from '../services/authService.js';
 import { tradingEvents } from '../services/trading/events.js';
 
 const MAX_SUBSCRIPTIONS = 20;
+
+function isSameOrigin(origin, req) {
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
 const HEARTBEAT_MS = 30_000;
 
 const messageSchema = z.discriminatedUnion('type', [
@@ -42,7 +50,8 @@ export function attachMarketSocket(server) {
     server,
     path: '/ws',
     maxPayload: 4096,
-    verifyClient: ({ origin }) => !origin || config.clientOrigins.includes(origin),
+    // Browsers must come from an allowed origin, or the same origin (client served by this server).
+    verifyClient: ({ origin, req }) => !origin || config.clientOrigins.includes(origin) || isSameOrigin(origin, req),
   });
 
   const send = (ws, msg) => {

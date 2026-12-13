@@ -11,6 +11,7 @@ import healthRouter from './routes/health.js';
 import authRouter from './routes/auth.js';
 import marketRouter from './routes/market.js';
 import signalsRouter from './routes/signals.js';
+import { clientDistDir, mountClient } from './staticClient.js';
 import ordersRouter from './routes/orders.js';
 import portfolioRouter from './routes/portfolio.js';
 
@@ -38,6 +39,12 @@ export function createApp() {
   app.use('/api/portfolio', portfolioRouter);
 
   app.use('/api', notFoundHandler);
+
+  // Production: serve the built React app from the same origin.
+  const dist = clientDistDir();
+  if (dist) mountClient(app, dist);
+
+  app.use(notFoundHandler);
   app.use(errorHandler);
 
   return app;

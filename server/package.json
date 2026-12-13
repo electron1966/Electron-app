@@ -15,7 +15,8 @@
     "db:seed": "node scripts/db-init.js --seed-only",
     "db:reset": "node scripts/db-init.js --reset",
     "seed:generate": "node scripts/generate-seed.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:e2e": "node test/e2e/api.e2e.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

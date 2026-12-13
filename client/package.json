@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:ui": "node e2e/ui.e2e.mjs"
   },
   "engines": {
     "node": ">=20"

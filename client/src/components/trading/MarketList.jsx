@@ -19,25 +19,16 @@ function Row({ asset, selected, starred, onSelect, onToggleStar }) {
     prev.current = q.price;
   }, [q?.price]);
   return (
-    <li>
-      <div
-        className={`group flex cursor-pointer items-center gap-2 px-3 py-2 text-xs ${selected ? 'bg-panel-2' : 'hover:bg-panel-2/50'}`}
-        onClick={() => onSelect(asset.symbol)}
-        role="button"
-        tabIndex={0}
-        aria-current={selected}
-        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onSelect(asset.symbol)}
+    <li className={`flex items-center gap-2 pl-3 text-xs ${selected ? 'bg-panel-2' : 'hover:bg-panel-2/50'}`}>
+      <button
+        onClick={() => onToggleStar(asset.symbol)}
+        aria-label={starred ? `Remove ${asset.symbol} from watchlist` : `Add ${asset.symbol} to watchlist`}
+        aria-pressed={starred}
+        className={starred ? 'text-warn' : 'text-muted/50 hover:text-muted'}
       >
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleStar(asset.symbol);
-          }}
-          aria-label={starred ? `Remove ${asset.symbol} from watchlist` : `Add ${asset.symbol} to watchlist`}
-          className={starred ? 'text-warn' : 'text-muted/50 hover:text-muted'}
-        >
-          <Star size={13} fill={starred ? 'currentColor' : 'none'} />
-        </button>
+        <Star size={13} fill={starred ? 'currentColor' : 'none'} />
+      </button>
+      <button onClick={() => onSelect(asset.symbol)} aria-current={selected || undefined} className="flex min-w-0 flex-1 items-center gap-2 py-2 pr-3 text-left">
         <div className="min-w-0 flex-1">
           <div className="font-medium">{asset.symbol}</div>
           <div className="truncate text-[10px] text-muted">{asset.displayName}</div>
@@ -46,7 +37,7 @@ function Row({ asset, selected, starred, onSelect, onToggleStar }) {
           <div key={flash.n} className={`num rounded px-1 ${flash.cls}`}>{price(q?.price, asset.pricePrecision)}</div>
           <div className={`num text-[10px] ${tone(q?.changePct24h)}`}>{pct(q?.changePct24h)}</div>
         </div>
-      </div>
+      </button>
     </li>
   );
 }

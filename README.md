@@ -20,7 +20,35 @@ A full-stack trading terminal for **crypto** (`BTC/USD`, `ETH/USD`, `SOL/USD`) a
 | 2 | Auth routes, market-data service (simulator + live fetchers), WebSocket feed, AI signal engine + routes | ✅ done |
 | 3 | Order execution engine (transactional), risk engine (limit fills, SL/TP, stop-out), portfolio and history endpoints | ✅ done |
 | 4 | React trading terminal, live chart, signal panel, order ticket, portfolio / history / signals views | ✅ done |
-| 5 | End-to-end wiring check, final run guide | ⏳ next |
+| 5 | End-to-end wiring check (API + browser e2e suites), single-origin production serving, root scripts, run guide | ✅ done |
+
+---
+
+## Quick start
+
+You need Node.js 20+ and MySQL 8.0.19+ (steps 1–3 below explain the details).
+
+```bash
+git clone https://github.com/electron1966/Electron-app.git && cd Electron-app
+npm run install:all                     # npm ci in server/ and client/
+cp server/.env.example server/.env      # then set DB_* and the two JWT secrets
+npm run db:init                         # schema + seed (safe to re-run)
+npm run dev                             # API on :4100 and the client on :5173, together
+```
+
+Open http://localhost:5173 and click **Use the demo account** (`demo@tradesignal.local` / `Demo@12345`).
+
+| Root script | Does |
+|---|---|
+| `npm run install:all` | `npm ci` in `server/` and `client/` |
+| `npm run db:init` / `npm run db:reset` | create + seed the database / drop this app's tables and re-seed (asks first) |
+| `npm run dev` | API (`node --watch`) and Vite together, output prefixed `[api]` / `[web]`. Ctrl+C stops both |
+| `npm run build` | build the client into `client/dist/` |
+| `npm start` | start the API; once the client is built it also serves it, so the whole app is on http://localhost:4100 |
+| `npm test` / `npm run lint` | server + client unit tests / client ESLint |
+| `npm run test:e2e` / `npm run test:ui` | end-to-end suites against a running server (see [Running the tests](#running-the-tests)) |
+
+The numbered steps below do the same thing one piece at a time.
 
 ---
 
@@ -29,7 +57,10 @@ A full-stack trading terminal for **crypto** (`BTC/USD`, `ETH/USD`, `SOL/USD`) a
 ```
 Electron-app/
 ├── README.md
+├── package.json                # root convenience scripts (install:all, dev, build, start, test, …)
+├── scripts/dev.mjs             # runs the API and the Vite dev server together
 ├── client/                     # React trading terminal (see "The client" below)
+│   └── e2e/ui.e2e.mjs          # browser end-to-end test (Playwright)
 └── server/
     ├── .env.example            # every setting, documented
     ├── package.json
@@ -40,9 +71,11 @@ Electron-app/
     │   ├── db-init.js          # safe runner: create DB → schema → seed (and guarded --reset)
     │   └── generate-seed.js    # regenerates seed.sql deterministically
     ├── test/                   # signals, positionMath (P&L / margin), validation (order rules)
+    │   └── e2e/api.e2e.js      # API end-to-end test against a running server
     └── src/
         ├── index.js            # HTTP + WebSocket server, market start-up, graceful shutdown
         ├── app.js              # Express app: security middleware, routes, error handling
+        ├── staticClient.js     # serves client/dist (SPA fallback, cache headers) when it is built
         ├── config/env.js       # zod-validated environment (fails fast with a clear list)
         ├── db/                 # mysql2 pool, query helpers, withTransaction(), connection options
         ├── middleware/         # auth (JWT), validate (zod), security, JSON error handler
@@ -174,7 +207,50 @@ npm run dev        # http://localhost:5173
 
 Open http://localhost:5173 and click **Use the demo account** (or register: new accounts start with $100,000 of paper money).
 
-In development Vite proxies `/api` and `/ws` to `http://localhost:4100`, so the browser sees a single origin and the `SameSite=Strict` refresh cookie works. If the API runs elsewhere, set `VITE_API_PROXY` in `client/.env` (see `client/.env.example`). For a production build (`npm run build` → `client/dist/`), serve `dist/` and the API from the same origin behind a reverse proxy that forwards `/api` and `/ws` to the API. If they are on different origins, set `VITE_API_URL` / `VITE_WS_URL` at build time, add the client origin to `CLIENT_ORIGIN`, and serve both over HTTPS.
+From the repository root, `npm run dev` starts the API and the client together instead of two terminals.
+
+In development Vite proxies `/api` and `/ws` to `http://localhost:4100`, so the browser sees a single origin and the `SameSite=Strict` refresh cookie works. If the API runs elsewhere, set `VITE_API_PROXY` in `client/.env` (see `client/.env.example`).
+
+## 6. Run it in production (one origin)
+
+The API serves the built client itself, so one Node process on one port is the whole app:
+
+```bash
+npm run build                    # → client/dist/
+cd server && NODE_ENV=production npm start
+```
+
+The server log says `[web] serving the client from …/client/dist`. Then:
+
+- `/api/*` is the API and `/ws` the WebSocket. Any other `GET` path returns `index.html`, so deep links like `/portfolio` work on reload. An unknown `/api/…` path is still a JSON 404.
+- `/assets/*` (hashed file names) is cached for a year as `immutable`; `index.html` is sent `no-cache`, so a new deploy is picked up on the next load.
+- Pages get a strict Content-Security-Policy (`'self'` only, `frame-ancestors 'none'`).
+- The WebSocket accepts the page's own origin plus anything in `CLIENT_ORIGIN`, and refuses others.
+
+For production, also set:
+
+| Setting | Why |
+|---|---|
+| `NODE_ENV=production` | stricter startup checks; refuses placeholder secrets |
+| `COOKIE_SECURE=true` and HTTPS in front | the refresh cookie is only sent over HTTPS |
+| `DB_SSL=true` (and `DB_SSL_CA`) for a remote MySQL | key retrieval without TLS is refused in production |
+| `CLIENT_ORIGIN=https://your.domain` | CORS and WebSocket allow-list (same-origin pages work without it) |
+
+Put a TLS-terminating proxy (nginx, Caddy, a load balancer) in front of the one port. It must forward WebSocket upgrades on `/ws` and set `X-Forwarded-For`. Example for nginx:
+
+```nginx
+location / {
+  proxy_pass http://127.0.0.1:4100;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+To serve the client from somewhere else (a CDN or another host), set `SERVE_CLIENT=false` on the API. At build time set `VITE_API_URL` / `VITE_WS_URL`, add the client's origin to `CLIENT_ORIGIN`, and use HTTPS on both. `CLIENT_DIST_DIR` points the API at a build in another folder.
 
 ---
 
@@ -225,7 +301,9 @@ All live in `server/.env` and are validated at startup. A bad value stops the se
 |---|---|---|
 | `NODE_ENV` | `development` | `production` turns on stricter checks (real secrets, `COOKIE_SECURE`, TLS to the DB) |
 | `PORT` | `4100` | API port |
-| `CLIENT_ORIGIN` | `http://localhost:5173` | CORS allow-list, comma-separated |
+| `CLIENT_ORIGIN` | `http://localhost:5173` | CORS and WebSocket origin allow-list, comma-separated (the API's own origin is always allowed) |
+| `SERVE_CLIENT` | `true` | serve the built client (`client/dist`) from the API when it exists |
+| `CLIENT_DIST_DIR` | – | serve the client from this folder instead of `../client/dist` |
 | `DB_HOST` `DB_PORT` `DB_USER` `DB_PASSWORD` `DB_NAME` | `127.0.0.1` `3306` – – `tradesignal` | MySQL connection |
 | `DB_CONNECTION_LIMIT` | `10` | pool size |
 | `DB_SSL` / `DB_SSL_CA` | `false` / – | TLS to MySQL |
@@ -259,7 +337,52 @@ cd server && npm test                 # 31 tests
 cd client && npm test && npm run lint # 9 tests + ESLint (React hooks rules)
 ```
 
+### End-to-end tests
+
+Both run against a **running** server. Use simulator mode so prices move and fills are predictable, and a development database: each run registers throwaway users (`e2e-…@example.test`), and the stop-out check edits one of its own positions. Both refuse a `NODE_ENV=production` config. `npm run db:reset` clears it all.
+
+```bash
+# terminal 1 – raise the per-IP limits: every request comes from localhost
+cd server && MARKET_DATA_MODE=simulator RATE_LIMIT_MAX=5000 AUTH_RATE_LIMIT_MAX=500 npm start
+
+# terminal 2
+npm run test:e2e      # API: 70 checks
+npm run test:ui       # browser: 30 checks
+```
+
+- **`test:e2e`** (`server/test/e2e/api.e2e.js`) covers: registration, market and limit orders, previews, the order validation rules (step, tick, leverage, spot shorts, funds, SL/TP side), idempotent `clientOrderId`, netting and partial closes, P&L and fees, ledger replay against the wallet balance, 20 concurrent orders on one wallet, limit fills, stop-loss and stop-out by the risk engine, signals → orders, and per-user WebSocket events. Point it elsewhere with `E2E_BASE_URL`. It reads the database through `server/.env`.
+- **`test:ui`** (`client/e2e/ui.e2e.mjs`) drives Chromium through:
+  - sign-in and register validation, and the demo account
+  - watchlist, chart and live prices
+  - the order ticket, including AI-signal prefill and confirmation
+  - limit orders, SL/TP edits and partial closes
+  - the portfolio, history and signals pages, and the mobile layout
+  - sign-out
+  - zero console errors
+
+  It defaults to the Vite dev server (`E2E_BASE_URL=http://localhost:5173`); set `E2E_BASE_URL=http://localhost:4100` to test the production build served by the API. Screenshots go to `client/e2e/screenshots/` (git-ignored; override with `E2E_SCREENSHOTS`). It needs Playwright, which is not a dependency: `cd client && npm i --no-save playwright && npx playwright install chromium`. Or point `PLAYWRIGHT_MODULE` at an existing install.
+
+The default limits (300 requests per minute, and 20 failed sign-ins per 15 minutes, per IP) are meant for real users. One UI run uses about half the per-minute budget and deliberately tries a wrong password, so repeated runs against a server with default limits end in `429 Too many requests`. The UI test says so when it happens.
+
+### Unit tests
+
 Server: 31 unit tests cover the indicators (including Wilder's RSI worked example), the scoring rules (uptrend → BUY, downtrend → SELL, choppy → HOLD), the LLM guardrails, the simulator's gap bridge, candle aggregation, the position maths (weighted average entry, partial closes, flips, USD/JPY conversion, margin, fees) and the order rules (quantity step, tick size, leverage caps). They need no database or network. Client: the money/price formatters (including the `-$0.00` trap) and the order-ticket maths (cost, margin, USD/JPY conversion, closing orders, validation messages).
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Server exits with a list of `.env` problems | it validates every setting at startup; fix the named variables (most often the JWT secrets: 32+ chars and different) |
+| `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` or `ER_ACCESS_DENIED` | see [MySQL 8 authentication](#mysql-8-authentication); check `DB_USER` / `DB_PASSWORD` |
+| `/api/health` returns 503 `degraded` | MySQL is down or tables are missing: start MySQL, run `npm run db:init` |
+| `EADDRINUSE :4100` or Vite picks another port | something already runs there; stop it or set `PORT` (and `VITE_API_PROXY` to match) |
+| Signed out on every reload | the refresh cookie isn't reaching the API: use the same origin (Vite proxy in dev, or the API serving `client/dist`). With HTTPS in production set `COOKIE_SECURE=true`; on plain `http://` leave it `false` |
+| Header shows the feed as **Offline** | the WebSocket can't connect: a proxy must forward `Upgrade` on `/ws`, and a cross-origin client must be in `CLIENT_ORIGIN` |
+| `429 Too many requests` | per-IP rate limits; see the end-to-end tests note above. Behind a proxy the API must see real client IPs (`X-Forwarded-For`) |
+| `Price for … is stale` when ordering | no quote newer than `MAX_QUOTE_AGE_MS`; with `MARKET_DATA_MODE=live` and no reachable provider prices stop. Use `auto` |
+| http://localhost:4100/ returns a JSON 404 | the client isn't built (`npm run build`) or `SERVE_CLIENT=false`; the startup log says which |
 
 ---
 

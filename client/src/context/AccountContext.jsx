@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAccountEvents } from '../hooks/useMarket.js';
 import { useToast } from './ToastContext.jsx';
 import { qty } from '../utils/format.js';
@@ -22,6 +22,10 @@ const describe = (event, data) => {
   }
 };
 
+// One user action produces a local bump plus one or more websocket events;
+// collapse a burst into a single refetch.
+const COALESCE_MS = 150;
+
 /**
  * `version` bumps on every account event (fills, cancels, SL/TP, stop-out)
  * and after the user's own actions, so portfolio views can refetch.
@@ -29,7 +33,15 @@ const describe = (event, data) => {
 export function AccountProvider({ children }) {
   const [version, setVersion] = useState(0);
   const toast = useToast();
-  const bump = useCallback(() => setVersion((v) => v + 1), []);
+  const timer = useRef(null);
+  const bump = useCallback(() => {
+    if (timer.current) return;
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      setVersion((v) => v + 1);
+    }, COALESCE_MS);
+  }, []);
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   useAccountEvents((event, data) => {
     bump();

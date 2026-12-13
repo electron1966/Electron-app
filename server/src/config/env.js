@@ -21,6 +21,9 @@ const schema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(4100),
     CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
+    // Serve the built React app (client/dist) from this server when it exists.
+    SERVE_CLIENT: bool.default('true'),
+    CLIENT_DIST_DIR: z.string().default(''),
 
     DB_HOST: z.string().min(1).default('127.0.0.1'),
     DB_PORT: z.coerce.number().int().default(3306),
@@ -102,6 +105,8 @@ export const config = Object.freeze({
   isProd: env.NODE_ENV === 'production',
   port: env.PORT,
   clientOrigins: env.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+  serveClient: env.SERVE_CLIENT,
+  clientDistDir: env.CLIENT_DIST_DIR,
 
   db: {
     host: env.DB_HOST,
