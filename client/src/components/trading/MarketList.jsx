@@ -20,7 +20,7 @@ function Row({ asset, selected, starred, onSelect, onToggleStar }) {
   }, [q?.price]);
   return (
     <li className={`flex items-center gap-2 pl-3 text-xs ${selected ? 'bg-panel-2' : 'hover:bg-panel-2/50'}`}>
-      <button
+      <button type="button"
         onClick={() => onToggleStar(asset.symbol)}
         aria-label={starred ? `Remove ${asset.symbol} from watchlist` : `Add ${asset.symbol} to watchlist`}
         aria-pressed={starred}
@@ -28,7 +28,7 @@ function Row({ asset, selected, starred, onSelect, onToggleStar }) {
       >
         <Star size={13} fill={starred ? 'currentColor' : 'none'} />
       </button>
-      <button onClick={() => onSelect(asset.symbol)} aria-current={selected || undefined} className="flex min-w-0 flex-1 items-center gap-2 py-2 pr-3 text-left">
+      <button type="button" onClick={() => onSelect(asset.symbol)} aria-current={selected || undefined} className="flex min-w-0 flex-1 items-center gap-2 py-2 pr-3 text-left">
         <div className="min-w-0 flex-1">
           <div className="font-medium">{asset.symbol}</div>
           <div className="truncate text-[10px] text-muted">{asset.displayName}</div>

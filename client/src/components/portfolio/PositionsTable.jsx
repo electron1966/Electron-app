@@ -31,7 +31,7 @@ export function PositionsTable({ list, onSelectSymbol, onChanged }) {
       key: 'symbol',
       header: 'Market',
       render: (r) => (
-        <button className="font-medium hover:text-accent" onClick={() => onSelectSymbol?.(r.symbol)}>
+        <button type="button" className="font-medium hover:text-accent" onClick={() => onSelectSymbol?.(r.symbol)}>
           {r.symbol}
         </button>
       ),
@@ -57,7 +57,7 @@ export function PositionsTable({ list, onSelectSymbol, onChanged }) {
       header: 'SL / TP',
       align: 'right',
       render: (r) => (
-        <button onClick={() => setEditing(r)} className="inline-flex items-center gap-1 hover:text-accent" aria-label={`Edit stop-loss and take-profit for ${r.symbol}`}>
+        <button type="button" onClick={() => setEditing(r)} className="inline-flex items-center gap-1 hover:text-accent" aria-label={`Edit stop-loss and take-profit for ${r.symbol}`}>
           <span className="text-down">{r.stopLoss ? price(r.stopLoss, pp(r)) : '—'}</span>/<span className="text-up">{r.takeProfit ? price(r.takeProfit, pp(r)) : '—'}</span>
           <Pencil size={11} className="text-muted" />
         </button>
@@ -69,7 +69,7 @@ export function PositionsTable({ list, onSelectSymbol, onChanged }) {
       header: '',
       align: 'right',
       render: (r) => (
-        <button onClick={() => setClosing(r)} className="inline-flex items-center gap-1 rounded border border-line px-2 py-0.5 hover:border-down hover:text-down">
+        <button type="button" onClick={() => setClosing(r)} className="inline-flex items-center gap-1 rounded border border-line px-2 py-0.5 hover:border-down hover:text-down">
           <X size={11} /> Close
         </button>
       ),

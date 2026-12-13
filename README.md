@@ -346,8 +346,8 @@ Both run against a **running** server. Use simulator mode so prices move and fil
 cd server && MARKET_DATA_MODE=simulator RATE_LIMIT_MAX=5000 AUTH_RATE_LIMIT_MAX=500 npm start
 
 # terminal 2
-npm run test:e2e      # API: 70 checks
-npm run test:ui       # browser: 30 checks
+npm run test:e2e      # API: 71 checks
+npm run test:ui       # browser: 31 checks
 ```
 
 - **`test:e2e`** (`server/test/e2e/api.e2e.js`) covers: registration, market and limit orders, previews, the order validation rules (step, tick, leverage, spot shorts, funds, SL/TP side), idempotent `clientOrderId`, netting and partial closes, P&L and fees, ledger replay against the wallet balance, 20 concurrent orders on one wallet, limit fills, stop-loss and stop-out by the risk engine, signals → orders, and per-user WebSocket events. Point it elsewhere with `E2E_BASE_URL`. It reads the database through `server/.env`.

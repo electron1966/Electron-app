@@ -112,14 +112,21 @@ ok(await page.getByText('Minimum is 1000').isVisible(), 'ticket: below-minimum q
 ok(await page.getByRole('button', { name: /^Buy EUR/ }).isDisabled(), 'ticket: submit disabled while invalid');
 await qtyInput.fill('10000');
 
-// Generate an AI signal on 1h and use it
+// Generate an AI signal and use it. A HOLD signal can't be traded, so try
+// the other timeframes until one gives BUY or SELL.
 const sigPanel = page.locator('section', { has: page.getByRole('heading', { name: 'AI signal' }) });
-await sigPanel.getByRole('radio', { name: '1h' }).click();
-await sigPanel.getByRole('button', { name: /Generate|Refresh/ }).click();
-await sigPanel.locator('article').waitFor({ timeout: 20000 });
-await page.waitForTimeout(500);
-const dirText = await sigPanel.locator('article header span').first().innerText();
-console.log('    signal direction:', dirText);
+let dirText = 'HOLD';
+for (const tf of ['1h', '5m', '1m', '1D']) {
+  await sigPanel.getByRole('radio', { name: tf }).click();
+  const generated = page.waitForResponse((r) => r.url().includes('/api/signals/generate') && r.request().method() === 'POST', { timeout: 20000 });
+  await sigPanel.getByRole('button', { name: /Generate|Refresh/ }).click();
+  await generated;
+  await sigPanel.locator('article').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(500);
+  dirText = (await sigPanel.locator('article header span').first().innerText()).trim();
+  console.log(`    signal direction (${tf}):`, dirText);
+  if (dirText !== 'HOLD') break;
+}
 await shot('03-signal');
 const useBtn = sigPanel.getByRole('button', { name: /Use in order ticket/ });
 if (await useBtn.isEnabled()) {
@@ -142,7 +149,11 @@ if (await useBtn.isEnabled()) {
   console.log('    (HOLD/inactive signal – manual order instead)');
 }
 
-// Plain market buy EUR/USD with confirmation
+// Plain market buy EUR/USD with confirmation (a SELL signal left the ticket on Sell)
+await page.getByRole('radio', { name: 'Sell' }).click();
+await page.getByRole('radio', { name: 'Buy' }).click();
+await page.waitForTimeout(300);
+ok(!(await page.getByRole('dialog').isVisible()), 'switching side does not submit the ticket');
 await qtyInput.fill('20000');
 await page.getByRole('button', { name: /^Buy EUR/ }).click();
 let dialog = page.getByRole('dialog');

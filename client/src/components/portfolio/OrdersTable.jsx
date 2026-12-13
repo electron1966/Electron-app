@@ -59,7 +59,7 @@ export function OrdersTable({ list, openOnly = false, onChanged }) {
             header: '',
             align: 'right',
             render: (r) => (
-              <button
+              <button type="button"
                 onClick={() => cancel(r)}
                 disabled={cancelling === r.id}
                 className="rounded border border-line px-2 py-0.5 hover:border-down hover:text-down disabled:opacity-50"

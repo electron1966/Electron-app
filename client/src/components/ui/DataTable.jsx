@@ -37,7 +37,7 @@ export function DataTable({ columns, rows, loading, error, onRetry, empty, rowKe
       {error && rows?.length > 0 && <p className="px-3 py-2 text-xs text-warn">Refresh failed: {error.message}</p>}
       {hasMore && (
         <div className="flex justify-center p-2">
-          <button onClick={onLoadMore} disabled={loadingMore} className="text-xs text-accent hover:underline disabled:opacity-50">
+          <button type="button" onClick={onLoadMore} disabled={loadingMore} className="text-xs text-accent hover:underline disabled:opacity-50">
             {loadingMore ? 'Loading…' : 'Load more'}
           </button>
         </div>

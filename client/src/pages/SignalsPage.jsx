@@ -76,7 +76,7 @@ export function SignalsPage() {
             </div>
             {list.hasMore && (
               <div className="mt-3 flex justify-center">
-                <button onClick={list.loadMore} disabled={list.loadingMore} className="text-xs text-accent hover:underline disabled:opacity-50">
+                <button type="button" onClick={list.loadMore} disabled={list.loadingMore} className="text-xs text-accent hover:underline disabled:opacity-50">
                   {list.loadingMore ? 'Loading…' : 'Load more'}
                 </button>
               </div>

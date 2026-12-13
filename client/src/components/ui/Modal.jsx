@@ -40,7 +40,7 @@ export function Modal({ open, title, onClose, children, footer, width = 'max-w-m
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby="modal-title" className={`w-full ${width} rounded-xl border border-line bg-panel shadow-2xl`}>
         <header className="flex items-center justify-between border-b border-line px-4 py-3">
           <h2 id="modal-title" className="text-sm font-semibold">{title}</h2>
-          <button onClick={onClose} className="text-muted hover:text-text" aria-label="Close">
+          <button type="button" onClick={onClose} className="text-muted hover:text-text" aria-label="Close">
             <X size={16} />
           </button>
         </header>

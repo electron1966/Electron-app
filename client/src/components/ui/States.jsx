@@ -26,7 +26,7 @@ export function ErrorState({ error, onRetry, className = '' }) {
       <p className="text-sm font-medium">Couldn't load this</p>
       <p className="max-w-xs text-xs text-muted">{error?.message ?? 'Something went wrong.'}</p>
       {onRetry && (
-        <button onClick={() => onRetry()} className="mt-1 inline-flex items-center gap-1 text-xs text-accent hover:underline">
+        <button type="button" onClick={() => onRetry()} className="mt-1 inline-flex items-center gap-1 text-xs text-accent hover:underline">
           <RotateCw size={12} /> Try again
         </button>
       )}

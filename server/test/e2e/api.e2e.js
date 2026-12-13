@@ -181,17 +181,28 @@ const body = { symbol: 'GBP-USD', side: 'BUY', type: 'MARKET', quantity: 1000, c
 const [a, b] = await Promise.all([api('POST', '/orders', T, body), api('POST', '/orders', T, body)]);
 ok([a.status, b.status].sort().join() === '200,201' && a.body.order.id === b.body.order.id, 'parallel same clientOrderId → one order', [a.status, b.status]);
 ok(Number(await sql(`SELECT COUNT(*) FROM orders WHERE client_order_id='${cid}'`)) === 1, 'only one row for clientOrderId');
-const sig = await api('POST', '/signals/generate', T, { symbol: 'EUR-USD', timeframe: '1h', force: true });
-const sg = sig.body.signal;
+// A HOLD signal can't be traded, so look for a BUY/SELL across the forex
+// pairs and timeframes (the simulated market decides which, if any).
+let sg = null;
+let sigSymbol = 'EUR-USD';
+search: for (const symbol of ['EUR-USD', 'GBP-USD', 'USD-JPY']) {
+  for (const timeframe of ['1h', '5m', '1m', '1D']) {
+    const res = await api('POST', '/signals/generate', T, { symbol, timeframe, force: true });
+    if (res.status !== 200 && res.status !== 201) continue;
+    if (!sg || sg.direction === 'HOLD') { sg = res.body.signal; sigSymbol = symbol; }
+    if (sg.direction !== 'HOLD') break search;
+  }
+}
+ok(Boolean(sg), 'signal generated', sg);
 const sigSide = sg.direction === 'HOLD' ? 'BUY' : sg.direction;
-r = await api('POST', '/orders', T, { symbol: 'EUR-USD', side: sigSide, type: 'MARKET', quantity: 1000, signalId: sg.id });
+r = await api('POST', '/orders', T, { symbol: sigSymbol, side: sigSide, type: 'MARKET', quantity: 1000, signalId: sg.id });
 ok(r.status === 422 && (r.body.error === 'CONFIRMATION_REQUIRED'), 'signal order needs confirmed', r.body);
 r = await api('POST', '/orders', T, { symbol: 'BTC-USD', side: sigSide, type: 'MARKET', quantity: 0.01, signalId: sg.id, confirmed: true });
 ok(r.status === 422 && r.body.error === 'SIGNAL_MISMATCH', 'signal for other asset rejected', r.body);
 if (sg.direction !== 'HOLD') {
-  r = await api('POST', '/orders', T, { symbol: 'EUR-USD', side: sg.direction, type: 'MARKET', quantity: 1000, signalId: sg.id, confirmed: true });
+  r = await api('POST', '/orders', T, { symbol: sigSymbol, side: sg.direction, type: 'MARKET', quantity: 1000, signalId: sg.id, confirmed: true });
   ok(r.status === 201 && r.body.order.signalId === sg.id, `confirmed ${sg.direction} signal order placed`, r.body);
-} else console.log('  (signal was HOLD; skipped confirmed-placement check)');
+} else console.log('  (every pair and timeframe gave HOLD; skipped confirmed-placement check)');
 
 console.log('\n— position management');
 const solPos = filled.position;

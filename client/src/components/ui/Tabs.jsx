@@ -5,7 +5,7 @@ export function Tabs({ tabs, value, onChange, className = '' }) {
       {tabs.map((t) => {
         const active = t.id === value;
         return (
-          <button
+          <button type="button"
             key={t.id}
             role="tab"
             aria-selected={active}
@@ -28,7 +28,7 @@ export function Segmented({ options, value, onChange, className = '', label }) {
   return (
     <div role="radiogroup" aria-label={label} className={`grid auto-cols-fr grid-flow-col gap-1 rounded-md bg-bg p-1 ${className}`}>
       {options.map((o) => (
-        <button
+        <button type="button"
           key={o.value}
           role="radio"
           aria-checked={o.value === value}

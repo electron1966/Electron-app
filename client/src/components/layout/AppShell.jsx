@@ -78,7 +78,7 @@ export function AppShell() {
           <EquityChip />
           <ConnectionDot />
           <span className="hidden text-xs text-muted lg:inline">{user?.displayName}</span>
-          <button onClick={logout} className="flex items-center gap-1 text-xs text-muted hover:text-text" title="Sign out">
+          <button type="button" onClick={logout} className="flex items-center gap-1 text-xs text-muted hover:text-text" title="Sign out">
             <LogOut size={14} /> <span className="hidden sm:inline">Sign out</span>
           </button>
         </div>

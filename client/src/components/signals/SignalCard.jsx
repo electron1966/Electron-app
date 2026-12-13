@@ -78,7 +78,7 @@ export function SignalCard({ signal: s, asset, onUse, compact = false }) {
           </Button>
         )}
         {compact && (
-          <button onClick={() => setOpen((o) => !o)} className="ml-auto inline-flex items-center gap-0.5 text-[11px] text-muted hover:text-text">
+          <button type="button" onClick={() => setOpen((o) => !o)} className="ml-auto inline-flex items-center gap-0.5 text-[11px] text-muted hover:text-text">
             {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />} {open ? 'Less' : 'Why?'}
           </button>
         )}
