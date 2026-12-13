@@ -18,8 +18,8 @@ A full-stack trading terminal for **crypto** (`BTC/USD`, `ETH/USD`, `SOL/USD`) a
 |---|---|---|
 | 1 | Project setup, `.env.example`, MySQL schema + seed, DB runner, DB pool + health check | ✅ done |
 | 2 | Auth routes, market-data service (simulator + live fetchers), WebSocket feed, AI signal engine + routes | ✅ done |
-| 3 | Order execution engine (transactional), portfolio and history endpoints | ⏳ next |
-| 4 | React trading terminal, live chart, signal panel, order ticket, portfolio views | ⏳ |
+| 3 | Order execution engine (transactional), risk engine (limit fills, SL/TP, stop-out), portfolio and history endpoints | ✅ done |
+| 4 | React trading terminal, live chart, signal panel, order ticket, portfolio views | ⏳ next |
 | 5 | End-to-end wiring check, final run guide | ⏳ |
 
 ---
@@ -38,19 +38,20 @@ Electron-app/
     ├── scripts/
     │   ├── db-init.js          # safe runner: create DB → schema → seed (and guarded --reset)
     │   └── generate-seed.js    # regenerates seed.sql deterministically
-    ├── test/signals.test.js    # indicators, scoring, LLM guardrails, candle aggregation
+    ├── test/                   # signals, positionMath (P&L / margin), validation (order rules)
     └── src/
         ├── index.js            # HTTP + WebSocket server, market start-up, graceful shutdown
         ├── app.js              # Express app: security middleware, routes, error handling
         ├── config/env.js       # zod-validated environment (fails fast with a clear list)
         ├── db/                 # mysql2 pool, query helpers, withTransaction(), connection options
         ├── middleware/         # auth (JWT), validate (zod), security, JSON error handler
-        ├── routes/             # health, auth, market, signals
+        ├── routes/             # health, auth, market, signals, orders, portfolio
         ├── services/
         │   ├── authService.js  # bcrypt, JWT access tokens, rotating refresh tokens
         │   ├── market/         # marketService, candleBook, simulator, providers/ (Binance, CoinGecko, FX)
-        │   └── signals/        # indicators, scoring (rules), llmReview, merge (guardrails), signalService
-        ├── ws/marketSocket.js  # /ws live quotes + candle subscriptions
+        │   ├── signals/        # indicators, scoring (rules), llmReview, merge (guardrails), signalService
+        │   └── trading/        # executionEngine, riskEngine, portfolioService, positionMath, validation, fx, events
+        ├── ws/marketSocket.js  # /ws live quotes, candle subscriptions, per-user account events
         └── utils/              # errors, number helpers
 ```
 The client (`client/`) is added in Phase 4.
@@ -183,7 +184,7 @@ assets ─┬─< market_candles     (PK: asset_id, timeframe, open_time)
 | `refresh_tokens` | SHA-256 **hashes** of refresh tokens, with expiry, revocation and a rotation chain |
 | `assets` | `asset_type` `CRYPTO`/`FOREX`, base/quote currency, `price_precision`, `pip_size`, `tick_size`, `qty_step`, min/max size, `contract_size` (100,000 for FX lots), `max_leverage` (crypto 1× spot, FX 30×), typical spread, simulator volatility, and provider symbols (Binance, CoinGecko, FX) |
 | `market_candles` | OHLCV per asset per timeframe (`1m`, `5m`, `1h`, `1D`), UTC. A CHECK keeps `low ≤ open, close ≤ high`. `source` records where each bar came from |
-| `wallets` | one per user per currency. `balance` and `reserved` (cash locked by LIMIT orders and margin). CHECK: `0 ≤ reserved ≤ balance` |
+| `wallets` | one per user per currency. `balance` (cash) and `reserved` (margin held by positions + cash held by OPEN limit orders). CHECK: both ≥ 0. `reserved` may exceed `balance` after a leveraged loss (that is a margin level below 100%); new exposure then needs free margin ≥ 0 |
 | `wallet_transactions` | every balance change, with `balance_after` and a reference to the order, trade or position that caused it |
 | `orders` | `MARKET`/`LIMIT`, `BUY`/`SELL`, optional SL/TP, leverage, status lifecycle, idempotency key `(user_id, client_order_id)`. CHECK: a LIMIT order needs a price, a MARKET order has none |
 | `trades` | the fills: price, quantity, notional, fee, realized P&L |
@@ -223,6 +224,9 @@ All live in `server/.env` and are validated at startup. A bad value stops the se
 | `AUTH_RATE_LIMIT_MAX` | `20` | login/register attempts per 15 minutes per IP |
 | `STARTING_BALANCE_USD` | `100000` | paper balance for new sign-ups |
 | `TRADING_FEE_BPS` | `10` | simulated fee per fill (0.10%) |
+| `DEFAULT_FX_LEVERAGE` | `10` | forex leverage when an order doesn't give one (capped by the pair's `max_leverage`) |
+| `STOP_OUT_LEVEL_PCT` | `50` | forex positions are force-closed (worst first) below this margin level |
+| `MAX_QUOTE_AGE_MS` | `15000` | orders are refused when the latest price is older than this |
 | `MARKET_DATA_MODE` | `auto` | `auto` (live where possible, simulator otherwise), `simulator`, `live`. See [Market data](#market-data) |
 | `MARKET_TICK_MS` | `1000` | WebSocket price push interval |
 | `BINANCE_BASE_URL` | `https://api.binance.com` | public crypto data, no key needed |
@@ -240,11 +244,11 @@ All live in `server/.env` and are validated at startup. A bad value stops the se
 npm test
 ```
 
-15 unit tests cover the indicators (including Wilder's RSI worked example), the scoring rules (uptrend → BUY, downtrend → SELL, choppy → HOLD), the LLM guardrails, the simulator's gap bridge and candle aggregation. They need no database or network.
+31 unit tests cover the indicators (including Wilder's RSI worked example), the scoring rules (uptrend → BUY, downtrend → SELL, choppy → HOLD), the LLM guardrails, the simulator's gap bridge, candle aggregation, the position maths (weighted average entry, partial closes, flips, USD/JPY conversion, margin, fees) and the order rules (quantity step, tick size, leverage caps). They need no database or network.
 
 ---
 
-## API reference (Phase 2)
+## API reference
 
 All endpoints are under `/api`. 🔒 = needs `Authorization: Bearer <accessToken>`.
 
@@ -276,7 +280,7 @@ All endpoints are under `/api`. 🔒 = needs `Authorization: Bearer <accessToken
 
 ### WebSocket `ws://<host>/ws`
 
-Public market data, no auth. Connections from origins not in `CLIENT_ORIGIN` are refused.
+Market data is public. Connections from origins not in `CLIENT_ORIGIN` are refused. Send an `auth` message with your access token to also receive your own account events.
 
 ```jsonc
 // server → client
@@ -287,6 +291,11 @@ Public market data, no auth. Connections from origins not in `CLIENT_ORIGIN` are
 { "type": "subscribe",   "symbol": "BTC-USD", "timeframe": "1m" }   // max 20 per connection
 { "type": "unsubscribe", "symbol": "BTC-USD", "timeframe": "1m" }
 { "type": "ping" }                                                  // → { "type": "pong" }
+{ "type": "auth", "token": "<accessToken>" }                        // → { "type": "authenticated", "userId" }
+// account events (after auth; re-send auth with a fresh token when it expires)
+{ "type": "account", "event": "order_filled", "data": { "order", "trades", "position" } }
+//  events: order_open, order_filled, order_expired, order_cancelled, order_rejected,
+//          position_updated, position_closed (SL/TP), stop_out
 ```
 
 ### AI signals (🔒 all)
@@ -318,6 +327,74 @@ A signal looks like this:
 ```
 
 HOLD signals have no entry, stop or targets. Here, `confidence` means how sure the engine is that there is **no** clear edge.
+
+### Orders (🔒 all)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/orders` | Place an order. **201** `{ order, trades, position }`; **200** with `idempotent: true` if `clientOrderId` was already used. 60 per minute per user |
+| POST | `/orders/preview` | Same body. Returns estimated price, notional (quote currency and USD), margin, fee, free margin before/after, the effect on the position, and `ok` + `reasons[]`. Writes nothing |
+| GET | `/orders?status=&symbol=&limit=&cursor=` | Newest first; pass `nextCursor` back as `cursor` |
+| GET | `/orders/:id` | Order with its fills and position |
+| DELETE | `/orders/:id` | Cancel an `OPEN` limit order (its reserve is released) |
+
+```jsonc
+// POST /api/orders
+{
+  "symbol": "EUR-USD", "side": "BUY", "type": "LIMIT",   // MARKET | LIMIT
+  "quantity": 10000, "limitPrice": 1.08500,              // limitPrice only for LIMIT
+  "timeInForce": "GTC",                                  // GTC (rest until filled/cancelled) | IOC
+  "leverage": 20,                                        // forex ≤ 30, crypto must be 1 (spot)
+  "stopLoss": 1.08200, "takeProfit": 1.09100,            // optional, set on the resulting position
+  "clientOrderId": "ticket-7f3a",                        // optional idempotency key
+  "signalId": 42, "confirmed": true                      // from an AI signal: confirmed must be true
+}
+```
+
+Common rejections (422): `INSUFFICIENT_FUNDS` (with `details.required` / `details.available`), `INSUFFICIENT_POSITION` (selling crypto you don't hold), `INVALID_QUANTITY`, `INVALID_PRICE`, `LEVERAGE_TOO_HIGH`, `INVALID_PROTECTION`, `CONFIRMATION_REQUIRED`, `SIGNAL_MISMATCH`, `ORDER_NOT_CANCELLABLE`. A stale or missing price gives 503.
+
+### Portfolio (🔒 all)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/portfolio/summary` | balance, equity, unrealized P&L, reserved (positions margin + limit orders), free margin, margin level, realized P&L, fees, net deposits, total return and % |
+| GET | `/portfolio/positions?status=OPEN\|CLOSED&symbol=&limit=&cursor=` | Open positions include `markPrice`, `unrealizedPnl`, `unrealizedPnlPct` (of margin) and `valueUsd` |
+| GET | `/portfolio/positions/:id` | Position with all its fills |
+| PATCH | `/portfolio/positions/:id` | `{ "stopLoss": 1.081, "takeProfit": null }`: set or clear (`null`) the levels; they must not trigger at the current price |
+| POST | `/portfolio/positions/:id/close` | `{ "quantity"?: 5000 }`: close all or part at market |
+| GET | `/portfolio/trades?symbol=&limit=&cursor=` | Fill history |
+| GET | `/portfolio/transactions?type=&limit=&cursor=` | Wallet ledger: `RESERVE`, `RELEASE`, `REALIZED_PNL`, `FEE`, `ADJUSTMENT`, `DEPOSIT` … with `balanceAfter` / `reservedAfter` |
+
+---
+
+## Trading engine
+
+**Accounts.** Each user has one USD wallet. `balance` is cash. `reserved` is the margin held by open positions plus the cash held by resting limit orders. **Free margin** = min(balance, equity) − reserved, where equity = balance + unrealized P&L. An order that opens or adds exposure must leave free margin ≥ 0.
+
+**Assets.**
+- **Crypto** (BTC, ETH, SOL) is **spot**: 1× only, the full cost is reserved, and you can only sell what you hold (open sell orders count against it).
+- **Forex** allows long and short positions up to 30×. Margin = notional in USD ÷ leverage. P&L is worked out in the quote currency and converted to USD at the live rate: EUR/USD and GBP/USD are already in USD; USD/JPY P&L is divided by the USD/JPY rate.
+
+**Positions.** You hold one net position per asset. An order on the same side adds to the position at a volume-weighted average entry. An order on the opposite side first reduces it, realizing P&L and releasing margin pro rata; anything left over opens a position the other way. That flip is recorded as two fills, one per position.
+
+**Execution.**
+- **MARKET** buys fill at the ask and sells at the bid.
+- **LIMIT**: if marketable on arrival, it fills at once at the market price (never worse than the limit). Otherwise a **GTC** order rests as `OPEN` with its margin and fee reserved, and an **IOC** order expires.
+- **Fees** are `TRADING_FEE_BPS` of notional (in USD) on every fill.
+
+**Risk engine** (`riskEngine.js`, runs every second):
+1. Fills resting limit orders once the market crosses them, at the limit price or better. If the account can no longer afford one, it is `REJECTED` and its reserve released.
+2. Closes positions that hit their stop-loss or take-profit (longs checked against the bid, shorts against the ask). These close at market, so a gap can fill past the level; the orders are tagged `STOP_LOSS` / `TAKE_PROFIT`.
+3. **Stop-out**: if an account's forex margin level falls below `STOP_OUT_LEVEL_PCT`, the forex position losing the most is closed (source `SYSTEM`), one per pass. The level is (balance − cash in crypto + forex unrealized P&L) ÷ forex margin. Crypto is fully paid for and is never liquidated.
+4. **Negative balance protection**: a loss bigger than the account's cash is written off with an `ADJUSTMENT` ledger row, so the balance never goes below zero.
+
+**Consistency.**
+- Every change runs in one transaction that first locks the user's wallet row (`SELECT … FOR UPDATE`). Concurrent orders from the same user therefore run one at a time and can never spend the same cash.
+- Lock order is always wallet → position → order. Deadlocks and lock-wait timeouts are retried automatically (`withTransaction`, READ COMMITTED).
+- The ledger always replays exactly to `balance` and `reserved`, and `reserved` always equals open-position margin plus open-order reserves. The Phase 3 tests check this after every step, including 20 parallel orders when the account only has money for 3.
+- Account events go out over the WebSocket only after the transaction commits.
+
+> Databases created before Phase 3 had a `reserved ≤ balance` CHECK. `npm run db:init` upgrades it in place, and the migration is idempotent.
 
 ---
 

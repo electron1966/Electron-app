@@ -93,6 +93,23 @@ async function runSqlFile(conn, file) {
   console.log(`✔ applied ${file} (${Date.now() - started} ms)`);
 }
 
+/**
+ * Idempotent upgrades for databases created by an earlier version of
+ * schema.sql (CREATE TABLE IF NOT EXISTS does not alter existing tables).
+ */
+async function migrate(conn) {
+  // Phase 3: wallets.reserved may exceed balance under leverage.
+  const [rows] = await conn.query(
+    `SELECT CHECK_CLAUSE AS clause FROM information_schema.CHECK_CONSTRAINTS
+      WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'ck_wallet_amounts'`
+  );
+  if (rows[0] && /reserved`?\s*<=\s*`?balance/i.test(rows[0].clause)) {
+    await conn.query('ALTER TABLE wallets DROP CHECK ck_wallet_amounts');
+    await conn.query('ALTER TABLE wallets ADD CONSTRAINT ck_wallet_amounts CHECK (balance >= 0 AND reserved >= 0)');
+    console.log('✔ migrated wallets.ck_wallet_amounts');
+  }
+}
+
 async function main() {
   console.log(`→ MySQL ${db.user}@${db.host}:${db.port}, database "${db.database}"`);
 
@@ -142,7 +159,10 @@ async function main() {
       console.log(`✔ dropped ${APP_TABLES.length} tables`);
     }
 
-    if (!flags.seedOnly) await runSqlFile(conn, 'schema.sql');
+    if (!flags.seedOnly) {
+      await runSqlFile(conn, 'schema.sql');
+      await migrate(conn);
+    }
     if (!flags.schemaOnly) await runSqlFile(conn, 'seed.sql');
 
     const [[counts]] = await conn.query(

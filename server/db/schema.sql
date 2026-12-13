@@ -157,7 +157,10 @@ CREATE TABLE IF NOT EXISTS wallets (
   PRIMARY KEY (id),
   UNIQUE KEY uq_wallet_user_currency (user_id, currency),
   CONSTRAINT fk_wallet_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-  CONSTRAINT ck_wallet_amounts CHECK (balance >= 0 AND reserved >= 0 AND reserved <= balance)
+  -- reserved may exceed balance: with leveraged positions a realised loss can
+  -- leave less cash than the margin still held by other positions (margin
+  -- level < 100%). New exposure is only allowed while free margin >= 0.
+  CONSTRAINT ck_wallet_amounts CHECK (balance >= 0 AND reserved >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Append-only ledger: every balance change writes one row (audit trail).

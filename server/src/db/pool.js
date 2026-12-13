@@ -46,6 +46,8 @@ export async function queryOne(sql, params = []) {
  * The callback receives a dedicated connection; use `conn.execute(...)`
  * for every statement that must be part of the unit of work.
  * Any thrown error rolls the whole transaction back and is re-thrown.
+ * Deadlocks / lock-wait timeouts are retried (the callback must therefore
+ * be safe to run again – do side effects such as events after commit).
  *
  *   const order = await withTransaction(async (conn) => {
  *     const [[wallet]] = await conn.execute('SELECT ... FOR UPDATE', [userId]);
@@ -53,7 +55,22 @@ export async function queryOne(sql, params = []) {
  *     return result;
  *   });
  */
-export async function withTransaction(fn, { isolationLevel = 'REPEATABLE READ' } = {}) {
+const RETRYABLE = new Set(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT']);
+
+export async function withTransaction(fn, { isolationLevel = 'REPEATABLE READ', retries = 2 } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await runTransaction(fn, isolationLevel);
+    } catch (err) {
+      // InnoDB picked this transaction as a deadlock victim: it was rolled
+      // back in full, so running it again from the start is safe.
+      if (!RETRYABLE.has(err.code) || attempt >= retries) throw err;
+      await new Promise((r) => setTimeout(r, 20 + Math.random() * 80));
+    }
+  }
+}
+
+async function runTransaction(fn, isolationLevel) {
   const conn = await pool.getConnection();
   try {
     await conn.query(`SET TRANSACTION ISOLATION LEVEL ${isolationLevel}`);

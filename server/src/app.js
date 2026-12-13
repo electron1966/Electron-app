@@ -11,6 +11,8 @@ import healthRouter from './routes/health.js';
 import authRouter from './routes/auth.js';
 import marketRouter from './routes/market.js';
 import signalsRouter from './routes/signals.js';
+import ordersRouter from './routes/orders.js';
+import portfolioRouter from './routes/portfolio.js';
 
 export function createApp() {
   const app = express();
@@ -32,7 +34,8 @@ export function createApp() {
   app.use('/api/auth', authRouter);
   app.use('/api/market', marketRouter);
   app.use('/api/signals', signalsRouter);
-  // Phase 3: /api/orders, /api/portfolio
+  app.use('/api/orders', ordersRouter);
+  app.use('/api/portfolio', portfolioRouter);
 
   app.use('/api', notFoundHandler);
   app.use(errorHandler);

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { riskEngineStats } from '../services/trading/riskEngine.js';
 import { z } from 'zod';
 import { validate } from '../middleware/validate.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -85,7 +86,7 @@ router.get(
 
 /** GET /api/market/status – data source per asset, provider health. */
 router.get('/status', (req, res) => {
-  res.json(marketService.getStatus());
+  res.json({ ...marketService.getStatus(), riskEngine: riskEngineStats() });
 });
 
 // ───────────── Watchlist (per user) ─────────────

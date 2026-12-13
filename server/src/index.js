@@ -5,6 +5,7 @@ import { pingDb, closePool } from './db/pool.js';
 import { marketService } from './services/market/marketService.js';
 import { startSignalMaintenance, stopSignalMaintenance } from './services/signals/signalService.js';
 import { attachMarketSocket } from './ws/marketSocket.js';
+import { startRiskEngine, stopRiskEngine } from './services/trading/riskEngine.js';
 
 const app = createApp();
 const server = http.createServer(app);
@@ -17,6 +18,7 @@ async function startMarket() {
   try {
     await marketService.start();
     startSignalMaintenance();
+    startRiskEngine();
   } catch (err) {
     console.error(`[market] could not start (${err.code || err.message}); retrying in ${MARKET_RETRY_MS / 1000}s`);
     setTimeout(startMarket, MARKET_RETRY_MS).unref();
@@ -44,6 +46,7 @@ async function shutdown(signal) {
   shuttingDown = true;
   console.log(`[api] ${signal} received, shutting down…`);
   stopSignalMaintenance();
+  stopRiskEngine();
   for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
   wss.close();
   server.close(async () => {

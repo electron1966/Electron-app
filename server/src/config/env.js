@@ -48,6 +48,9 @@ const schema = z
 
     STARTING_BALANCE_USD: z.coerce.number().positive().default(100_000),
     TRADING_FEE_BPS: z.coerce.number().min(0).max(500).default(10),
+    DEFAULT_FX_LEVERAGE: z.coerce.number().min(1).max(500).default(10),
+    STOP_OUT_LEVEL_PCT: z.coerce.number().min(0).max(1000).default(50),
+    MAX_QUOTE_AGE_MS: z.coerce.number().int().min(1000).max(600_000).default(15_000),
 
     MARKET_DATA_MODE: z.enum(['auto', 'simulator', 'live']).default('auto'),
     MARKET_TICK_MS: z.coerce.number().int().min(250).max(60_000).default(1000),
@@ -128,6 +131,9 @@ export const config = Object.freeze({
   trading: {
     startingBalanceUsd: env.STARTING_BALANCE_USD,
     feeBps: env.TRADING_FEE_BPS,
+    defaultFxLeverage: env.DEFAULT_FX_LEVERAGE,
+    stopOutLevelPct: env.STOP_OUT_LEVEL_PCT,
+    maxQuoteAgeMs: env.MAX_QUOTE_AGE_MS,
   },
 
   market: {
