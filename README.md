@@ -6,7 +6,7 @@ A full-stack trading terminal for **crypto** (`BTC/USD`, `ETH/USD`, `SOL/USD`) a
 
 | Layer | Stack |
 |---|---|
-| Client | React (Vite), Tailwind CSS, `lightweight-charts`, Lucide icons, Axios + WebSocket |
+| Client | React 19 (Vite), React Router, Tailwind CSS 4, `lightweight-charts` (price chart), Recharts (portfolio charts), Lucide icons, Axios + WebSocket |
 | API | Node.js 20+, Express, `mysql2/promise`, JWT (access token + rotating HTTP-only refresh cookie), `bcryptjs`, `zod`, `helmet`, `express-rate-limit`, `ws` |
 | Database | MySQL **8.0.19+** (InnoDB, foreign keys, CHECK constraints) |
 
@@ -19,8 +19,8 @@ A full-stack trading terminal for **crypto** (`BTC/USD`, `ETH/USD`, `SOL/USD`) a
 | 1 | Project setup, `.env.example`, MySQL schema + seed, DB runner, DB pool + health check | ✅ done |
 | 2 | Auth routes, market-data service (simulator + live fetchers), WebSocket feed, AI signal engine + routes | ✅ done |
 | 3 | Order execution engine (transactional), risk engine (limit fills, SL/TP, stop-out), portfolio and history endpoints | ✅ done |
-| 4 | React trading terminal, live chart, signal panel, order ticket, portfolio views | ⏳ next |
-| 5 | End-to-end wiring check, final run guide | ⏳ |
+| 4 | React trading terminal, live chart, signal panel, order ticket, portfolio / history / signals views | ✅ done |
+| 5 | End-to-end wiring check, final run guide | ⏳ next |
 
 ---
 
@@ -29,6 +29,7 @@ A full-stack trading terminal for **crypto** (`BTC/USD`, `ETH/USD`, `SOL/USD`) a
 ```
 Electron-app/
 ├── README.md
+├── client/                     # React trading terminal (see "The client" below)
 └── server/
     ├── .env.example            # every setting, documented
     ├── package.json
@@ -54,7 +55,6 @@ Electron-app/
         ├── ws/marketSocket.js  # /ws live quotes, candle subscriptions, per-user account events
         └── utils/              # errors, number helpers
 ```
-The client (`client/`) is added in Phase 4.
 
 ---
 
@@ -162,6 +162,20 @@ curl http://localhost:4100/api/health
 
 `/api/health` returns **503** with `"status": "degraded"` when MySQL is unreachable or tables are missing. `/api/health/live` only says the process is up (for container liveness probes).
 
+## 5. Run the client
+
+In a second terminal:
+
+```bash
+cd client
+npm install
+npm run dev        # http://localhost:5173
+```
+
+Open http://localhost:5173 and click **Use the demo account** (or register: new accounts start with $100,000 of paper money).
+
+In development Vite proxies `/api` and `/ws` to `http://localhost:4100`, so the browser sees a single origin and the `SameSite=Strict` refresh cookie works. If the API runs elsewhere, set `VITE_API_PROXY` in `client/.env` (see `client/.env.example`). For a production build (`npm run build` → `client/dist/`), serve `dist/` and the API from the same origin behind a reverse proxy that forwards `/api` and `/ws` to the API. If they are on different origins, set `VITE_API_URL` / `VITE_WS_URL` at build time, add the client origin to `CLIENT_ORIGIN`, and serve both over HTTPS.
+
 ---
 
 ## Database design
@@ -221,7 +235,7 @@ All live in `server/.env` and are validated at startup. A bad value stops the se
 | `COOKIE_SECURE` | `false` | must be `true` in production (HTTPS) |
 | `BCRYPT_ROUNDS` | `12` | password-hash cost, 10–15 |
 | `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX` | `60000` / `300` | general API limit per IP |
-| `AUTH_RATE_LIMIT_MAX` | `20` | login/register attempts per 15 minutes per IP |
+| `AUTH_RATE_LIMIT_MAX` | `20` | failed login/register attempts per 15 minutes per IP (successful ones are not counted). Session refresh has its own limit of 10× this |
 | `STARTING_BALANCE_USD` | `100000` | paper balance for new sign-ups |
 | `TRADING_FEE_BPS` | `10` | simulated fee per fill (0.10%) |
 | `DEFAULT_FX_LEVERAGE` | `10` | forex leverage when an order doesn't give one (capped by the pair's `max_leverage`) |
@@ -241,10 +255,11 @@ All live in `server/.env` and are validated at startup. A bad value stops the se
 ## Running the tests
 
 ```bash
-npm test
+cd server && npm test                 # 31 tests
+cd client && npm test && npm run lint # 9 tests + ESLint (React hooks rules)
 ```
 
-31 unit tests cover the indicators (including Wilder's RSI worked example), the scoring rules (uptrend → BUY, downtrend → SELL, choppy → HOLD), the LLM guardrails, the simulator's gap bridge, candle aggregation, the position maths (weighted average entry, partial closes, flips, USD/JPY conversion, margin, fees) and the order rules (quantity step, tick size, leverage caps). They need no database or network.
+Server: 31 unit tests cover the indicators (including Wilder's RSI worked example), the scoring rules (uptrend → BUY, downtrend → SELL, choppy → HOLD), the LLM guardrails, the simulator's gap bridge, candle aggregation, the position maths (weighted average entry, partial closes, flips, USD/JPY conversion, margin, fees) and the order rules (quantity step, tick size, leverage caps). They need no database or network. Client: the money/price formatters (including the `-$0.00` trap) and the order-ticket maths (cost, margin, USD/JPY conversion, closing orders, validation messages).
 
 ---
 
@@ -395,6 +410,62 @@ Common rejections (422): `INSUFFICIENT_FUNDS` (with `details.required` / `detail
 - Account events go out over the WebSocket only after the transaction commits.
 
 > Databases created before Phase 3 had a `reserved ≤ balance` CHECK. `npm run db:init` upgrades it in place, and the migration is idempotent.
+
+---
+
+## The client
+
+```
+client/
+├── index.html, vite.config.js (dev proxy), eslint.config.js
+└── src/
+    ├── main.jsx, App.jsx        # providers + routes (/login, /register, /, /portfolio, /history, /signals)
+    ├── api/
+    │   ├── client.js            # axios: in-memory access token, single-flight refresh on 401, ApiError
+    │   ├── endpoints.js         # one function per API endpoint
+    │   └── marketSocket.js      # WebSocket store: quotes, candle subscriptions, account events, reconnect
+    ├── context/                 # Auth (session restore + token refresh), Assets, Account (event version), Toasts
+    ├── hooks/                   # useQuote/useQuotes (useSyncExternalStore), useAsync, usePaged, useSummary
+    ├── utils/                   # format.js (money/price/pct), orderMath.js (ticket estimates + validation)
+    ├── components/
+    │   ├── ui/                  # Button, Panel, DataTable, Modal (focus-trapped), Field, Tabs, Badge, States
+    │   ├── layout/              # AppShell (nav, equity, feed status), Disclaimer
+    │   ├── chart/PriceChart.jsx # candles + volume, live updates, position / order / signal price lines
+    │   ├── trading/             # MarketList, SymbolHeader, OrderTicket, OrderConfirmModal
+    │   ├── signals/             # SignalPanel, SignalCard
+    │   └── portfolio/           # Positions / Orders / Trades / Ledger tables, SL-TP and close modals
+    └── pages/                   # Auth, Terminal, Portfolio, History, Signals
+```
+
+**Terminal** (`/`) shows:
+- **Market list**: all markets or your watchlist (star to add or remove), with flashing live prices and 24h change.
+- **Chart**: lightweight-charts candles and volume in 1m / 5m / 1h / 1D. Price lines mark your entry, SL and TP, any resting limit orders, and (optionally) the AI signal's levels.
+- **Order ticket** and **AI signal** panel.
+- **Bottom tabs**: positions (live P&L, edit SL/TP, partial or full close), open orders (cancel), order history and trades.
+
+**Order ticket.**
+- Buy/Sell, Market/Limit (GTC/IOC), quantity with 25–100% presets, leverage slider (forex only), optional SL/TP.
+- A live estimate of fill price, notional, margin or cost, fee and free margin, recomputed on every tick.
+- Inline validation that matches the server's rules: quantity step and minimum, price tick, SL/TP side, spot oversell, free margin.
+- Nothing is sent until you review a **confirmation dialog** built from `POST /orders/preview`.
+- Each review carries a `clientOrderId`, so a double-click can't create two orders.
+- After an order, SL/TP are cleared so they never carry over to the next order by accident.
+
+**AI signal → order, with confirmation.**
+1. Generate (or load) a signal for the selected market and timeframe. It shows direction, confidence, entry zone, stop-loss, two targets, R:R, the rationale and key indicators.
+2. **Use in order ticket** prefills side, SL and TP1, plus a quantity sized to risk 1% of equity at the stop, capped at 25% of free margin. A banner marks the ticket as AI-prefilled.
+3. The confirmation dialog then needs an explicit tick ("not financial advice") before **Confirm** is enabled, and the order is sent with `signalId` + `confirmed: true`. You can do the same from any card on the **Signals** page.
+
+**Portfolio** (`/portfolio`):
+- Equity, unrealised and realised P&L, fees, total return, free margin, and margin level against stop-out.
+- A cumulative realised P&L curve (after fees) and an allocation donut.
+- Open positions.
+
+**History** (`/history`): orders (filter by market and status), trades, closed positions with net P&L, and the wallet ledger (filter by type). All lists page with "Load more".
+
+**Live updates.** After sign-in the client sends its access token over the WebSocket and gets its own account events. Fills from the risk engine, rejections, SL/TP hits and stop-outs pop up as toasts and refresh every open view. The access token is refreshed every 12 minutes, and the WebSocket re-authenticates with it.
+
+**States.** Every async view has loading, empty and error states (with retry), and background refreshes keep the current data on screen. The UI is a dark trading theme, laid out for desktop and collapsing to one column on phones.
 
 ---
 

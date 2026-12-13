@@ -37,13 +37,30 @@ export const apiLimiter = rateLimit({
   message: rateLimitBody('Too many requests, please slow down'),
 });
 
-/** Stricter limiter for login / register / refresh (brute-force protection). */
+/**
+ * Brute-force protection for login / register: only FAILED attempts count,
+ * so signing in normally never locks a user out.
+ */
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: config.rateLimit.authMax,
+  skipSuccessfulRequests: true,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: rateLimitBody('Too many authentication attempts, try again later'),
+});
+
+/**
+ * Session refresh runs on every page load and every few minutes per tab.
+ * Refresh tokens are 256-bit random values (nothing to guess), so this only
+ * caps abuse and is far looser than the login limiter.
+ */
+export const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: config.rateLimit.authMax * 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: rateLimitBody('Too many session refreshes, try again later'),
 });
 
 /** Attach a request id (honours an incoming X-Request-Id) for log correlation. */

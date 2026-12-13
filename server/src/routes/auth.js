@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { validate } from '../middleware/validate.js';
 import { requireAuth } from '../middleware/auth.js';
-import { authLimiter } from '../middleware/security.js';
+import { authLimiter, refreshLimiter } from '../middleware/security.js';
 import { asyncHandler } from '../utils/errors.js';
 import * as auth from '../services/authService.js';
 
@@ -56,7 +56,7 @@ router.post(
 /** POST /api/auth/refresh – rotate the HTTP-only refresh cookie, return a new access token. */
 router.post(
   '/refresh',
-  authLimiter,
+  refreshLimiter,
   asyncHandler(async (req, res) => {
     try {
       sendSession(res, 200, await auth.refresh(req.cookies?.[auth.REFRESH_COOKIE], meta(req)));
