@@ -381,6 +381,7 @@ Server: 31 unit tests cover the indicators (including Wilder's RSI worked exampl
 | Signed out on every reload | the refresh cookie isn't reaching the API: use the same origin (Vite proxy in dev, or the API serving `client/dist`). With HTTPS in production set `COOKIE_SECURE=true`; on plain `http://` leave it `false` |
 | Header shows the feed as **Offline** | the WebSocket can't connect: a proxy must forward `Upgrade` on `/ws`, and a cross-origin client must be in `CLIENT_ORIGIN` |
 | `429 Too many requests` | per-IP rate limits; see the end-to-end tests note above. Behind a proxy the API must see real client IPs (`X-Forwarded-For`) |
+| Log shows `BINANCE unavailable … HTTP 451` | Binance blocks some regions. In `auto` mode crypto falls back to CoinGecko (then the simulator) on its own; set `BINANCE_BASE_URL` to a regional endpoint you may use, or ignore it |
 | `Price for … is stale` when ordering | no quote newer than `MAX_QUOTE_AGE_MS`; with `MARKET_DATA_MODE=live` and no reachable provider prices stop. Use `auto` |
 | http://localhost:4100/ returns a JSON 404 | the client isn't built (`npm run build`) or `SERVE_CLIENT=false`; the startup log says which |
 

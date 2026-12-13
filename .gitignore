@@ -4,4 +4,4 @@ dist/
 .env.local
 *.log
 .DS_Store
-e2e/screenshots/
+client/e2e/screenshots/
