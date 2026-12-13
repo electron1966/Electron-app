@@ -2,7 +2,8 @@
  * Live forex quote providers. Each returns mid prices; the market service
  * applies the asset's typical spread to derive bid/ask.
  *
- *   TwelveData       – /price, batch of symbols, ~8 req/min on the free plan
+ *   TwelveData       – /price, batch of symbols, 1 credit per symbol; the free
+ *                      plan allows 8 credits/min and 800/day (midnight UTC)
  *   Alpha Vantage    – CURRENCY_EXCHANGE_RATE, one pair per call, 25 calls/day free
  *   ExchangeRate-API – /latest/USD, a daily reference rate (coarse; last resort)
  *
@@ -10,17 +11,33 @@
  */
 import { getJson, ProviderError } from './http.js';
 
-export function createTwelveDataProvider(apiKey) {
+/** Keep 10% of the daily allowance spare for restarts and re-probes. */
+const DAILY_HEADROOM = 0.9;
+
+/**
+ * Poll interval that keeps `symbols` symbols (1 credit each per call) inside
+ * the plan's per-minute and per-day credit limits. perDay 0 = no daily cap.
+ */
+export function twelveDataPollMs(symbols, { perMinute = 8, perDay = 800 } = {}) {
+  const minuteMs = Math.ceil((60_000 * symbols) / perMinute);
+  const dayMs = perDay > 0 ? Math.ceil((86_400_000 * symbols) / (perDay * DAILY_HEADROOM)) : 0;
+  return Math.max(minuteMs, dayMs);
+}
+
+export function createTwelveDataProvider(apiKey, credits = {}) {
   const NAME = 'TWELVEDATA';
+  // Header auth (Twelve Data's recommended method) keeps the key out of URLs and logs.
+  const headers = { Authorization: `apikey ${apiKey}` };
   return {
     name: NAME,
     supportsCandles: false,
     minPollMs: 30_000,
+    pollMsFor: (symbols) => twelveDataPollMs(symbols, credits),
     async ping() {},
     /** @param pairs e.g. ['EUR/USD'] → Map<pair, { mid }> */
     async quotes(pairs) {
-      const url = `https://api.twelvedata.com/price?symbol=${encodeURIComponent(pairs.join(','))}&apikey=${encodeURIComponent(apiKey)}`;
-      const data = await getJson(NAME, url);
+      const url = `https://api.twelvedata.com/price?symbol=${encodeURIComponent(pairs.join(','))}`;
+      const data = await getJson(NAME, url, { headers });
       if (data?.status === 'error') throw new ProviderError(NAME, data.message || 'API error', data.code);
       // Single symbol → { price }, many → { 'EUR/USD': { price } }
       const out = new Map();

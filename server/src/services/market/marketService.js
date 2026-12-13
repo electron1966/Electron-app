@@ -270,7 +270,10 @@ class MarketService extends EventEmitter {
       { provider: createCoinGeckoProvider(config.market.coingeckoKey), keyOf: (a) => a.coingeckoId },
     ];
     const fxCandidates = [
-      config.market.twelveDataKey && { provider: createTwelveDataProvider(config.market.twelveDataKey), keyOf: (a) => a.fxSymbol },
+      config.market.twelveDataKey && {
+        provider: createTwelveDataProvider(config.market.twelveDataKey, config.market.twelveDataCredits),
+        keyOf: (a) => a.fxSymbol,
+      },
       config.market.alphaVantageKey && { provider: createAlphaVantageProvider(config.market.alphaVantageKey), keyOf: (a) => a.fxSymbol },
       config.market.exchangeRateKey && { provider: createExchangeRateProvider(config.market.exchangeRateKey), keyOf: (a) => a.fxSymbol },
     ].filter(Boolean);
@@ -281,12 +284,14 @@ class MarketService extends EventEmitter {
     ]) {
       const eligible = (c) => assets.filter((a) => c.keyOf(a));
       let chosen = null;
+      let firstQuotes = null;
       for (const c of candidates) {
         if (!eligible(c).length) continue;
         try {
           await c.provider.ping();
-          // A real quote request proves the key/region works.
-          await c.provider.quotes(eligible(c).map(c.keyOf));
+          // A real quote request proves the key/region works, and primes the
+          // live prices (metered providers charge for every call).
+          firstQuotes = await c.provider.quotes(eligible(c).map(c.keyOf));
           chosen = c;
           break;
         } catch (err) {
@@ -303,7 +308,9 @@ class MarketService extends EventEmitter {
         assetClass,
         assetIds: eligible(chosen).map((a) => a.id),
         keyOf: chosen.keyOf,
-        pollMs: chosen.pollMs ?? Math.max(config.market.tickMs, chosen.provider.minPollMs ?? 1000),
+        pollMs:
+          chosen.pollMs ??
+          Math.max(config.market.tickMs, chosen.provider.pollMsFor?.(eligible(chosen).length) ?? chosen.provider.minPollMs ?? 1000),
         failures: 0,
         healthy: true,
         lastOkAt: null,
@@ -311,8 +318,8 @@ class MarketService extends EventEmitter {
       };
       this.feeds.push(feed);
       for (const id of feed.assetIds) this.feedOf.set(id, feed);
-      await this.#poll(feed); // prime live prices
-      log(`${assetClass}: live data from ${chosen.provider.name}`);
+      this.#applyQuotes(feed, firstQuotes);
+      log(`${assetClass}: live data from ${chosen.provider.name} (polled every ${Math.round(feed.pollMs / 1000)}s)`);
     }
   }
 
@@ -496,22 +503,27 @@ class MarketService extends EventEmitter {
     return q;
   }
 
+  /** Store a provider result as the live bid/ask and mark the feed healthy. */
+  #applyQuotes(feed, result) {
+    const ts = Date.now();
+    for (const id of feed.assetIds) {
+      const a = this.byId.get(id);
+      const r = result.get(feed.keyOf(a));
+      if (!r) continue;
+      const { bid, ask } = r.bid ? r : simulateSpread(r.mid, a.defaultSpread, () => 0.4); // fixed typical spread
+      this.live.set(a.id, { bid, ask, ts });
+    }
+    if (!feed.healthy) log(`${feed.provider.name} recovered – switching ${feed.assetClass} back to live data`);
+    feed.failures = 0;
+    feed.healthy = true;
+    feed.lastOkAt = new Date(ts).toISOString();
+    feed.lastError = null;
+  }
+
   async #poll(feed) {
-    const assets = feed.assetIds.map((id) => this.byId.get(id));
     try {
-      const result = await feed.provider.quotes(assets.map(feed.keyOf));
-      const ts = Date.now();
-      for (const a of assets) {
-        const r = result.get(feed.keyOf(a));
-        if (!r) continue;
-        const { bid, ask } = r.bid ? r : simulateSpread(r.mid, a.defaultSpread, () => 0.4); // fixed typical spread
-        this.live.set(a.id, { bid, ask, ts });
-      }
-      if (!feed.healthy) log(`${feed.provider.name} recovered – switching ${feed.assetClass} back to live data`);
-      feed.failures = 0;
-      feed.healthy = true;
-      feed.lastOkAt = new Date(ts).toISOString();
-      feed.lastError = null;
+      const result = await feed.provider.quotes(feed.assetIds.map((id) => feed.keyOf(this.byId.get(id))));
+      this.#applyQuotes(feed, result);
     } catch (err) {
       feed.failures += 1;
       feed.lastError = err.message;

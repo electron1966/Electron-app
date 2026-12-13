@@ -323,7 +323,8 @@ All live in `server/.env` and are validated at startup. A bad value stops the se
 | `MARKET_TICK_MS` | `1000` | WebSocket price push interval |
 | `BINANCE_BASE_URL` | `https://api.binance.com` | public crypto data, no key needed |
 | `COINGECKO_API_KEY` | – | optional crypto fallback |
-| `TWELVEDATA_API_KEY` / `ALPHAVANTAGE_API_KEY` / `EXCHANGERATE_API_KEY` | – | set one for live FX, otherwise FX is simulated |
+| `TWELVEDATA_API_KEY` / `ALPHAVANTAGE_API_KEY` / `EXCHANGERATE_API_KEY` | – | set one for live FX, otherwise FX is simulated. Twelve Data is recommended (real-time FX on its free plan); see [Live forex prices](#live-forex-prices) |
+| `TWELVEDATA_CREDITS_PER_MINUTE` / `TWELVEDATA_CREDITS_PER_DAY` | `8` / `800` | your Twelve Data plan's limits (`0` = no daily cap); FX polling is paced to stay inside them |
 | `AI_SIGNAL_ENGINE` | `hybrid` | `rules` (indicator scoring only) or `hybrid` (rules + LLM review; falls back to rules with no key) |
 | `ANTHROPIC_API_KEY` / `LLM_MODEL` | – / `claude-opus-5-5` | optional LLM review of each signal |
 | `LLM_EFFORT` | `low` | reasoning effort for the review: `low` … `max` (higher = slower, more tokens) |
@@ -608,6 +609,14 @@ client/
 - Every quote and candle carries its `source` (`BINANCE`, `COINGECKO`, `TWELVEDATA`, …, `SIMULATOR`), so simulated data is always labelled.
 - Ticks are aggregated into 1m, 5m, 1h and 1D candles in memory and saved to MySQL every 2 s. On start-up, the gap since the last stored candle is filled from Binance klines when available, otherwise with a simulated path that ends at the current price. Binance's own OHLCV (with real volume) overwrites the last few bars every minute.
 - **Sample history and live prices**: the seed's sample candles sit at illustrative price levels. The first time a live provider is used for an asset whose history is still all synthetic, that history is rescaled once to end at the live price, so charts and 24 h change make sense. History that contains any real provider data is never changed.
+
+### Live forex prices
+
+1. Get a free API key at https://twelvedata.com (the free Basic plan includes real-time forex; it is for personal, non-commercial use).
+2. Put it in `server/.env`: `TWELVEDATA_API_KEY=your-key`. On a paid plan also set `TWELVEDATA_CREDITS_PER_MINUTE` and `TWELVEDATA_CREDITS_PER_DAY=0`.
+3. Restart the API. The log shows `FOREX: live data from TWELVEDATA (polled every 360s)` and quotes carry `"source": "TWELVEDATA"`.
+
+Twelve Data charges one credit per symbol per call. The free plan allows 8 credits a minute and 800 a day (reset at midnight UTC), so 3 pairs can be polled about every 6 minutes. The server works that interval out from the credit settings and keeps 10% spare for restarts. Between polls the last real price is held, so forex moves in steps on the free plan; a paid plan polls as often as its per-minute limit allows. The key is sent in the `Authorization` header, never in a URL. If the provider fails 5 times in a row (for example the daily credits run out), `auto` mode simulates forex from the last real price and switches back when the provider recovers.
 
 ## AI signal engine
 

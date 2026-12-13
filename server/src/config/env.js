@@ -66,6 +66,10 @@ const schema = z
     BINANCE_BASE_URL: z.string().url().default('https://api.binance.com'),
     COINGECKO_API_KEY: optionalKey,
     TWELVEDATA_API_KEY: optionalKey,
+    // Your Twelve Data plan's credit limits (free plan: 8/min, 800/day; 0 = no daily cap).
+    // Polling is paced to stay inside them: 3 pairs on the free plan → every 6 minutes.
+    TWELVEDATA_CREDITS_PER_MINUTE: z.coerce.number().int().min(1).default(8),
+    TWELVEDATA_CREDITS_PER_DAY: z.coerce.number().int().min(0).default(800),
     ALPHAVANTAGE_API_KEY: optionalKey,
     EXCHANGERATE_API_KEY: optionalKey,
 
@@ -153,6 +157,7 @@ export const config = Object.freeze({
     binanceBaseUrl: env.BINANCE_BASE_URL,
     coingeckoKey: env.COINGECKO_API_KEY,
     twelveDataKey: env.TWELVEDATA_API_KEY,
+    twelveDataCredits: { perMinute: env.TWELVEDATA_CREDITS_PER_MINUTE, perDay: env.TWELVEDATA_CREDITS_PER_DAY },
     alphaVantageKey: env.ALPHAVANTAGE_API_KEY,
     exchangeRateKey: env.EXCHANGERATE_API_KEY,
   },
