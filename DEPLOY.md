@@ -40,6 +40,7 @@ Render's) stop the price feed and the stop-loss engine while it sleeps.
 
    ```
    NODE_ENV=production
+   PORT=4100
    COOKIE_SECURE=true
    DB_HOST=${{MySQL.MYSQLHOST}}
    DB_PORT=${{MySQL.MYSQLPORT}}
@@ -59,7 +60,8 @@ Render's) stop the price feed and the stop-loss engine while it sleeps.
    Optional: `TWELVEDATA_API_KEY` (live forex), `COINGECKO_API_KEY`,
    `ANTHROPIC_API_KEY` (see "Costs" below), `SEED_DEMO_USER=true` (public demo
    login).
-5. App service → **Settings → Networking → Generate Domain**. Then add one more
+5. App service → **Settings → Networking → Generate Domain**, with target port
+   **4100** (it must match `PORT` above; Railway otherwise picks its own port). Then add one more
    variable with that address: `CLIENT_ORIGIN=https://<name>.up.railway.app`.
 6. Redeploy. When the deploy log shows `[api] TradeSignal AI listening…`, open
    the address. `https://<name>.up.railway.app/api/health` should say
@@ -153,4 +155,5 @@ rebuilds. `docker compose down -v` deletes it.
 | `Cannot connect to MySQL: PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` | Set `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true` and `DB_TRUSTED_NETWORK=true` (private-network MySQL), or `DB_SSL=true` for a MySQL reached over the internet. |
 | Logged out on every page reload | The site isn't on HTTPS, or `COOKIE_SECURE` isn't `true`. |
 | Caddy log: certificate errors | The domain's DNS doesn't point at this server yet, or ports 80/443 are closed. |
+| Railway: "Application failed to respond" | The deploy log's `listening on http://localhost:<port>` must match the domain's target port (Settings → Networking). Set `PORT=4100` and use 4100 for the domain. If the log shows a crash instead, fix the error it names. |
 | Prices never move / "connecting…" | A proxy in front isn't forwarding WebSockets on `/ws`. Caddy and Railway do this automatically. |
